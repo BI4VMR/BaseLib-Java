@@ -126,6 +126,15 @@ public class SystemUtil {
         return new File(path);
     }
 
+    /**
+     * 获取当前 JRE 所在目录。
+     *
+     * @return JRE 目录。
+     */
+    public static String getJREPath() {
+        return System.getProperty(Propertys.JAVA_HOME);
+    }
+
 
     /*
      * ----- 环境变量 -----
@@ -223,7 +232,7 @@ public class SystemUtil {
 
 
     /*
-     * ----- 系统信息 -----
+     * ----- 内部方法 -----
      */
 
     /**

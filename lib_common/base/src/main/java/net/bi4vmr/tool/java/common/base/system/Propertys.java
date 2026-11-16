@@ -41,4 +41,9 @@ public class Propertys {
      * 在 IDE 调试环境中通常为工程根目录。
      */
     public static final String WORK_DIR = "user.dir";
+
+    /**
+     * 系统属性：当前 JRE 所在目录。
+     */
+    public static final String JAVA_HOME = "java.home";
 }
