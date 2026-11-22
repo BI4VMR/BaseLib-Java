@@ -237,8 +237,15 @@ public class CLIUtil {
             Process process = new ProcessBuilder(command)
                     .redirectErrorStream(redirectError)
                     .start();
-            // 阻塞直至所有输出都读取完毕
-            List<String> result = BaseIOUtil.readAsLines(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
+
+            // 不关心错误输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
+            if (!redirectError) {
+                BaseIOUtil.readAndDrop(process.getErrorStream());
+            }
+
+            // 阻塞直至所有标准输出都读取完毕
+            List<String> result =
+                    BaseIOUtil.readAsLines(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
             // 读取命令输出后，等待进程终止再返回内容。
             process.destroy();
             process.waitFor();
@@ -287,6 +294,33 @@ public class CLIUtil {
      * <p>
      * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
      *
+     * @param command       命令数组。
+     * @param redirectError 是否将错误输出重定向到标准输出。
+     * @param charset       字符集名称。空值表示自动侦测。
+     * @return 命令输出文本。若出现异常则返回空值。
+     */
+    public static String runForText(String[] command, boolean redirectError, String charset) {
+        List<String> lines = runForLines(command, redirectError, charset);
+        return (lines == null) ? null : String.join("\n", lines);
+    }
+
+    /**
+     * 执行命令并获取文本消息。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     *
+     * @param command 命令数组。
+     * @return 命令输出文本。若出现异常则返回空值。
+     */
+    public static String runForText(String[] command) {
+        return runForText(command, true, null);
+    }
+
+    /**
+     * 执行命令并获取文本消息。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     *
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
@@ -310,12 +344,98 @@ public class CLIUtil {
     }
 
     /**
+     * 执行命令并获取错误输出。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
+     * 请使用 {@link #runForError(String, String)} 方法。
+     * <p>
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     *
+     * @param command 命令数组。
+     * @param charset 字符集名称。空值表示自动侦测。
+     * @return 命令的错误输出文本。若出现异常则返回空值。
+     */
+    public static String runForError(String[] command, String charset) {
+        try {
+            Process process = new ProcessBuilder(command)
+                    .start();
+
+            // 不关心标准输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
+            BaseIOUtil.readAndDrop(process.getInputStream());
+
+            // 阻塞直至所有错误输出都读取完毕
+            String result =
+                    BaseIOUtil.readAsText(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
+            // 读取命令输出后，等待进程终止再返回内容。
+            process.destroy();
+            process.waitFor();
+            return result;
+        } catch (Exception e) {
+            logger.error("Run command failed! Reason:[{}: {}]", e.getClass().getSimpleName(), e.getMessage());
+            logger.error("Command:[{}]", String.join(" ", command));
+            return null;
+        }
+    }
+
+    /**
+     * 执行命令并获取错误输出。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
+     * 请使用 {@link #runForError(String[], String)} 方法。
+     * <p>
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     *
+     * @param command 命令数组。
+     * @return 命令的错误输出文本。若出现异常则返回空值。
+     */
+    public static String runForError(String[] command) {
+        return runForError(command, null);
+    }
+
+    /**
+     * 执行命令并获取错误输出。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * <p>
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForError(String[], String)}。
+     *
+     * @param command 命令语句。
+     * @param charset 字符集名称。空值表示自动侦测。
+     * @return 命令输出文本。若出现异常则返回空值。
+     */
+    public static String runForError(String command, String charset) {
+        return runForError(parseCommand(command), charset);
+    }
+
+    /**
+     * 执行命令并获取错误输出。
+     * <p>
+     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * <p>
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForError(String[], String)}。
+     * <p>
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     *
+     * @param command 命令语句。
+     * @return 命令输出文本。若出现异常则返回空值。
+     */
+    public static String runForError(String command) {
+        return runForError(parseCommand(command), null);
+    }
+
+    /**
      * 将完整的命令语句拆分为数组。
      * <p>
      * {@link ProcessBuilder} 只能接受已按空格拆分的命令数组，如果用户输入的是整行命令，需要先通过本方法进行拆分。
      * <p>
-     * 本方法能够识别引号并将其移除，只保留其中的内容作为一个完整参数。例如： {@code echo "say \"hi\""} 将被解析为
-     * {@code ["echo", "say", ""hi""]} 。
+     * 本方法能够识别引号并将其移除，只保留其中的内容作为一个完整参数。例如： {@code test -f "/data/test\ file"} 将被解析为
+     * {@code ["test", "-f", "/data/test file"]} 。
      *
      * @param command 命令语句。
      * @return 拆分后的命令数组。
@@ -337,7 +457,7 @@ public class CLIUtil {
         for (int i = 0; i < command.length(); i++) {
             char c = command.charAt(i);
 
-            // 去掉双引号后，转义符号不再有意义，需要移除它们；单引号内的字符不作特殊处理。
+            // 清除双引号内外的转义符号；单引号内的转义字符不作特殊处理。
             int nextIndex = i + 1;
             if ((c == '\\') && (quote != '\'') && nextIndex < command.length()) {
                 char next = command.charAt(nextIndex);
