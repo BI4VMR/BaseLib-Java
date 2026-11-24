@@ -13,4 +13,9 @@ val pluginMavenRepoPublic: String = privateLibJava.plugins.repo.public.get().plu
 subprojects {
     project.pluginManager.apply(pluginMavenRepoPrivate)
     project.pluginManager.apply(pluginMavenRepoPublic)
+
+    tasks.withType<JavaCompile>().configureEach {
+        // 屏蔽使用高版本 JDK 编译 Java 8 字节码时的警告信息。
+        options.compilerArgs.add("-Xlint:-options")
+    }
 }
