@@ -280,7 +280,7 @@ public class FileUtil {
      *
      * <pre>
      * {@code Process process = new ProcessBuilder(command)
-     *                .redirectOutput(getNullFile())
+     *                .redirectInput(getNullFile())
      *                .start();}
      * </pre>
      * <p>
@@ -288,7 +288,7 @@ public class FileUtil {
      *
      * <pre>
      * {@code Process process = new ProcessBuilder(command)
-     *                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+     *                .redirectInput(ProcessBuilder.Redirect.DISCARD)
      *                .start();}
      * </pre>
      */

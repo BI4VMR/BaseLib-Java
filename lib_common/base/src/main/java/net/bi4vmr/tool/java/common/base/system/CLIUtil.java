@@ -1,5 +1,6 @@
 package net.bi4vmr.tool.java.common.base.system;
 
+import net.bi4vmr.tool.java.common.base.file.FileUtil;
 import net.bi4vmr.tool.java.common.base.general.TextUtil;
 import net.bi4vmr.tool.java.common.base.io.BaseIOUtil;
 import net.bi4vmr.tool.java.common.base.io.IOUtil;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -35,9 +37,9 @@ public class CLIUtil {
 
 
     /**
-     * 执行命令并返回进程实例。
+     * 执行命令。
      * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
      * 请使用 {@link #run(String, boolean)} 方法。
      *
      * @param command       命令数组。
@@ -46,28 +48,29 @@ public class CLIUtil {
      * @throws IOException 进程启动失败。
      */
     public static Process run(String[] command, boolean redirectError) throws IOException {
+        logger.debug("Run - Invoked. CLI:{}", Arrays.toString(command));
         return new ProcessBuilder(command)
                 .redirectErrorStream(redirectError)
                 .start();
     }
 
     /**
-     * 执行命令并返回进程实例。
+     * 执行命令。
      * <p>
-     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String[], boolean)} 。
+     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String[], boolean)}。
      *
      * @param command 命令数组。
      * @return 已启动的子进程。
      * @throws IOException 进程启动失败。
      */
-    public static Process run(String[] command) throws IOException {
+    public static Process run(String... command) throws IOException {
         return run(command, true);
     }
 
     /**
-     * 执行命令并返回进程实例。
+     * 执行命令。
      * <p>
-     * 本方法将对完整的命令语句（例如： {@code "ipconfig /all" } ）进行拆分，再传递给 {@link ProcessBuilder } 执行。
+     * 本方法将对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行。
      *
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
@@ -81,7 +84,7 @@ public class CLIUtil {
     /**
      * 执行命令并返回进程实例。
      * <p>
-     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String, boolean)} 。
+     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String, boolean)}。
      *
      * @param command 命令语句。
      * @return 已启动的子进程。
@@ -92,30 +95,46 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并返回状态码。
+     * 执行命令并获取状态码。
      * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
-     * 请使用 {@link #runForStatus(String)} 方法。
+     * 阻塞调用线程，在指定时间内等待目标进程完成，返回状态码。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForStatus(String, long, TimeUnit)} 方法。
      *
-     * @param command 命令数组。
-     * @return 状态码。 {@code -1} 表示命令执行错误。
-     * @see #runForStatus(String)
+     * @param command  命令数组。
+     * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
+     * @param timeUnit 等待时长单位。空值表示无限期等待。
+     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在；特殊值 {@code -2} 表示命令执行超时。
      */
-    public static int runForStatus(String[] command) {
-        int status = -1;
+    public static int runForStatus(String[] command, long timeout, TimeUnit timeUnit) {
+        logger.debug("RunForStatus - Invoked. Timeout:[{}] TimeUnit:[{}] CLI:{}", timeout, timeUnit, Arrays.toString(command));
 
+        int status;
         try {
             Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)
+                    // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
+                    .redirectInput(FileUtil.getNullFile())
+                    .redirectError(FileUtil.getNullFile())
                     .start();
 
-            // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
-            BaseIOUtil.readAndDrop(process.getInputStream());
-
-            status = process.waitFor();
+            if (timeout <= 0 || timeUnit == null) {
+                status = process.waitFor();
+            } else {
+                boolean success = process.waitFor(timeout, timeUnit);
+                if (success) {
+                    status = process.exitValue();
+                } else {
+                    status = -2;
+                }
+            }
         } catch (Exception e) {
-            logger.error("Run command failed! Reason:[{}: {}]", e.getClass().getSimpleName(), e.getMessage());
-            logger.error("Command:[{}]", String.join(" ", command));
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            logger.error("RunForStatus - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
+            status = -1;
         }
 
         return status;
@@ -124,75 +143,49 @@ public class CLIUtil {
     /**
      * 执行命令并返回状态码。
      * <p>
-     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all" } ）进行拆分，再传递给 {@link ProcessBuilder } 执行，其他行为详见
-     * {@link #run(String, boolean)} 。
+     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForStatus(String[], long, TimeUnit)}。
+     *
+     * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
+     * @param timeUnit 等待时长单位。空值表示无限期等待。
+     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在；特殊值 {@code -2} 表示命令执行超时。
+     */
+    public static int runForStatus(String command, long timeout, TimeUnit timeUnit) {
+        return runForStatus(parseCommand(command), timeout, timeUnit);
+    }
+
+    /**
+     * 执行命令并获取状态码。
+     * <p>
+     * 阻塞调用线程，直到目标进程完成，返回状态码。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForStatus(String)} 方法。
+     *
+     * @param command 命令数组。
+     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在。
+     */
+    public static int runForStatus(String... command) {
+        return runForStatus(command, -1, null);
+    }
+
+    /**
+     * 执行命令并获取状态码。
+     * <p>
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #run(String, boolean)}。
      *
      * @param command 命令语句。
-     * @return 状态码。若出现异常则返回 {@code -1}。
+     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在。
      */
     public static int runForStatus(String command) {
         return runForStatus(parseCommand(command));
     }
 
     /**
-     * 执行命令并等待指定时长后返回状态码。
-     * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
-     * 请使用 {@link #runForStatus(String, long, TimeUnit)} 方法。
-     *
-     * @param command 命令数组。
-     * @param timeout 最大等待时长。
-     * @param unit    等待时间单位。
-     * @return 状态码。 {@code -1} 表示命令执行错误； {@code -2} 表示等待命令返回时线程被中断；{@code -3} 表示命令执行超时。
-     */
-    public static int runForStatus(String[] command, long timeout, TimeUnit unit) {
-        int status = -1;
-
-        try {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .start();
-
-            // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
-            BaseIOUtil.readAndDrop(process.getInputStream());
-
-            boolean success = process.waitFor(timeout, unit);
-            if (success) {
-                status = process.exitValue();
-            } else {
-                status = -3;
-            }
-        } catch (InterruptedException e) {
-            // 阻塞中的线程被中断时中断标志位不会置位，此处调用中断方法，确保外部观察者能够得到正确的线程状态。
-            Thread.currentThread().interrupt();
-            status = -2;
-        } catch (Exception e) {
-            logger.error("Run command failed! Reason:[{}: {}]", e.getClass().getSimpleName(), e.getMessage());
-            logger.error("Command:[{}]", String.join(" ", command));
-        }
-
-        return status;
-    }
-
-    /**
-     * 执行命令并返回状态码。
-     * <p>
-     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all" } ）进行拆分，再传递给 {@link ProcessBuilder } 执行，其他行为详见
-     * {@link #runForStatus(String[], long, TimeUnit)} 。
-     *
-     * @param command 命令语句。
-     * @param timeout 最大等待时长。
-     * @param unit    等待时间单位。
-     * @return 状态码。 {@code -1} 表示命令执行错误； {@code -2} 表示等待命令返回时线程被中断；{@code -3} 表示命令执行超时。
-     */
-    public static int runForStatus(String command, long timeout, TimeUnit unit) {
-        return runForStatus(parseCommand(command), timeout, unit);
-    }
-
-    /**
      * 判断命令是否执行成功。
      * <p>
-     * 基于通用语义进行判断：状态码为 {@code 0} 时返回 {@code true} ，否则返回 {@code false} 。
+     * 基于通用语义进行判断：状态码为 {@code 0} 时返回 {@code true}，否则返回 {@code false}。
      * <p>
      * 如果目标命令的状态码具有特殊含义，请勿使用该方法。
      *
@@ -206,7 +199,7 @@ public class CLIUtil {
     /**
      * 判断命令是否执行失败。
      * <p>
-     * 基于通用语义进行判断：状态码为 {@code 0} 时返回 {@code false} ，否则返回 {@code true} 。
+     * 基于通用语义进行判断：状态码为 {@code 0} 时返回 {@code false}，否则返回 {@code true}。
      * <p>
      * 如果目标命令的状态码具有特殊含义，请勿使用该方法。
      *
@@ -218,86 +211,96 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回以行分隔的输出文本。
      * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
      * 请使用 {@link #runForLines(String, boolean, String)} 方法。
      * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command       命令数组。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
      */
     public static List<String> runForLines(String[] command, boolean redirectError, String charset) {
+        logger.debug("RunForLines - Invoked. RedirectError:[{}] Charset:[{}] CLI:{}", redirectError, charset, Arrays.toString(command));
+
         try {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(redirectError)
-                    .start();
+            ProcessBuilder pb = new ProcessBuilder(command)
+                    .redirectErrorStream(redirectError);
 
             // 不关心错误输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
             if (!redirectError) {
-                BaseIOUtil.readAndDrop(process.getErrorStream());
+                pb.redirectError(FileUtil.getNullFile());
             }
 
-            // 阻塞直至所有标准输出都读取完毕
+            Process process = pb.start();
+
+            // 阻塞直至所有输出内容都读取完毕
             List<String> result =
                     BaseIOUtil.readAsLines(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
-            // 读取命令输出后，等待进程终止再返回内容。
-            process.destroy();
+            // 输出流结束后，等待进程终止再返回内容。
             process.waitFor();
             return result;
         } catch (Exception e) {
-            logger.error("Run command failed! Reason:[{}: {}]", e.getClass().getSimpleName(), e.getMessage());
-            logger.error("Command:[{}]", String.join(" ", command));
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            logger.error("RunForLines - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
             return null;
         }
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回以行分隔的输出文本。
      * <p>
-     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all" } ）进行拆分，再传递给 {@link ProcessBuilder } 执行，其他行为详见
-     * {@link #runForLines(String[], boolean, String)} 。
+     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForLines(String[], boolean, String)}。
      *
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
      */
     public static List<String> runForLines(String command, boolean redirectError, String charset) {
         return runForLines(parseCommand(command), redirectError, charset);
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，将错误输出与标准输出合并，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回以行分隔的输出文本。
      * <p>
-     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all" } ）进行拆分，再传递给 {@link ProcessBuilder } 执行，其他行为详见
-     * {@link #runForLines(String[], boolean, String)} 。
+     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
+     * {@link #runForLines(String[], boolean, String)}。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
      */
     public static List<String> runForLines(String command) {
         return runForLines(parseCommand(command), true, null);
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回输出文本（可能带有换行符）。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForText(String, boolean, String)} 方法。
+     * <p>
+     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command       命令数组。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForText(String[] command, boolean redirectError, String charset) {
         List<String> lines = runForLines(command, redirectError, charset);
@@ -305,26 +308,32 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回输出文本（可能带有换行符）。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForText(String)} 方法。
      *
      * @param command 命令数组。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
-    public static String runForText(String[] command) {
+    public static String runForText(String... command) {
         return runForText(command, true, null);
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回输出文本（可能带有换行符）。
+     * <p>
+     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForText(String[], boolean, String)}。
      *
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForText(String command, boolean redirectError, String charset) {
         List<String> lines = runForLines(command, redirectError, charset);
@@ -332,12 +341,15 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并获取文本消息。
+     * 执行命令并获取文本输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回输出文本（可能带有换行符）。
+     * <p>
+     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
+     * {@link #runForText(String, boolean, String)}。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForText(String command) {
         return runForText(command, true, null);
@@ -346,35 +358,37 @@ public class CLIUtil {
     /**
      * 执行命令并获取错误输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
      * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
      * 请使用 {@link #runForError(String, String)} 方法。
      * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command 命令数组。
      * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令的错误输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForError(String[] command, String charset) {
+        logger.debug("RunForError - Invoked. Charset:[{}] CLI:{}", charset, Arrays.toString(command));
+
         try {
             Process process = new ProcessBuilder(command)
+                    .redirectInput(FileUtil.getNullFile())
                     .start();
 
-            // 不关心标准输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
-            BaseIOUtil.readAndDrop(process.getInputStream());
-
-            // 阻塞直至所有错误输出都读取完毕
+            // 阻塞直至所有输出内容都读取完毕
             String result =
                     BaseIOUtil.readAsText(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
-            // 读取命令输出后，等待进程终止再返回内容。
-            process.destroy();
+            // 输出流结束后，等待进程终止再返回内容。
             process.waitFor();
             return result;
         } catch (Exception e) {
-            logger.error("Run command failed! Reason:[{}: {}]", e.getClass().getSimpleName(), e.getMessage());
-            logger.error("Command:[{}]", String.join(" ", command));
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            logger.error("RunForError - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
             return null;
         }
     }
@@ -382,31 +396,33 @@ public class CLIUtil {
     /**
      * 执行命令并获取错误输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
      * <p>
-     * 本方法只能处理拆分后的命令数组，例如： {@code "ipconfig", "/all" } ，对于完整的命令语句（例如： {@code "ipconfig /all" } ），
-     * 请使用 {@link #runForError(String[], String)} 方法。
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForError(String, String)} 方法。
      * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command 命令数组。
-     * @return 命令的错误输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
-    public static String runForError(String[] command) {
+    public static String runForError(String... command) {
         return runForError(command, null);
     }
 
     /**
      * 执行命令并获取错误输出。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
+     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
      * <p>
-     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
      * {@link #runForError(String[], String)}。
+     * <p>
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command 命令语句。
      * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForError(String command, String charset) {
         return runForError(parseCommand(command), charset);
@@ -420,10 +436,10 @@ public class CLIUtil {
      * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
      * {@link #runForError(String[], String)}。
      * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8) 。
+     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8)。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。若出现异常则返回空值。
+     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
      */
     public static String runForError(String command) {
         return runForError(parseCommand(command), null);
@@ -432,13 +448,13 @@ public class CLIUtil {
     /**
      * 将完整的命令语句拆分为数组。
      * <p>
-     * {@link ProcessBuilder} 只能接受已按空格拆分的命令数组，如果用户输入的是整行命令，需要先通过本方法进行拆分。
+     * {@link ProcessBuilder} 只接受已拆分的命令数组，对于自动化测试等需要读取整行命令的场景，需要先通过本方法拆分。
      * <p>
-     * 本方法能够识别引号并将其移除，只保留其中的内容作为一个完整参数。例如： {@code test -f "/data/test\ file"} 将被解析为
-     * {@code ["test", "-f", "/data/test file"]} 。
+     * 本方法能够识别引号与常见的 Unix 转义符号并将它们消解，例如：{@code test -f "/data/test\ file"} 将被解析为
+     * {@code ["test", "-f", "/data/test file"]}。
      *
      * @param command 命令语句。
-     * @return 拆分后的命令数组。
+     * @return 命令数组。
      */
     public static String[] parseCommand(String command) {
         // 前置校验：输入无效时返回空命令。
@@ -505,7 +521,7 @@ public class CLIUtil {
 
         // 循环结束后标志位应当归零，否则说明存在未闭合的引号，返回空命令。
         if (quote != 0) {
-            logger.error("Unclosed quote in command [{}]!", command);
+            logger.error("ParseCommand - Unclosed quote in command [{}]!", command);
             return new String[]{""};
         }
 
@@ -521,7 +537,7 @@ public class CLIUtil {
      * 判断当前环境是否存在可执行程序。
      *
      * @param name 程序名称。
-     * @return `true` 表示程序存在； `false` 表示程序不存在。
+     * @return `true` 表示程序存在；`false` 表示程序不存在。
      */
     public static boolean hasExecutable(String name) {
         String detectProgram = SystemUtil.isWindows() ? "where" : "which";
@@ -536,11 +552,10 @@ public class CLIUtil {
      *
      * @param process 目标进程。
      * @param timeout 最大等待时长。
-     * @return {@code true} 表示进程在最大等待时长内终止； {@code false} 表示进程在最大等待时长后仍未终止。
      */
-    public static boolean stopProcess(Process process, long timeout) {
+    public static void stopProcess(Process process, long timeout, TimeUnit timeUnit) {
         if (process == null) {
-            return true;
+            return;
         }
 
         try {
@@ -548,38 +563,34 @@ public class CLIUtil {
             process.destroy();
 
             // 等待至参数指定的时长
-            boolean exited = process.waitFor(timeout, TimeUnit.MILLISECONDS);
+            boolean exited = process.waitFor(timeout, timeUnit);
 
             // 常规终止信号未响应时，发送强制终止信号。
             if (!exited) {
-                logger.error("Failed to stop process, kill it!");
+                logger.warn("StopProcess - Failed to stop process, kill it!");
                 process.destroyForcibly();
             }
-
-            return exited;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            logger.error("Thread interrupted while waiting for process destroy!");
-            return false;
+            logger.warn("StopProcess - Thread interrupted while waiting for process destroy!");
         }
     }
 
     /**
      * 终止进程。
      * <p>
-     * 简化方法，最大等待3秒，其他行为详见 {@link #stopProcess(Process, long)} 。
+     * 简化方法，若目标进程 3 秒内未正常终止，则强制终止，其他行为详见 {@link #stopProcess(Process, long, TimeUnit)}。
      *
      * @param process 目标进程。
-     * @return {@code true} 表示进程在最大等待时长内终止， {@code false} 表示进程在最大等待时长后仍未终止。
      */
-    public static boolean stopProcess(Process process) {
-        return stopProcess(process, 3 * 1000L);
+    public static void stopProcess(Process process) {
+        stopProcess(process, 3, TimeUnit.SECONDS);
     }
 
     /**
      * 选择解析输入流时所用的字符集。
      * <p>
-     * 优先使用用户指定的字符集，否则侦测操作系统声明的控制台字符集；若无法侦测默认使用 {@link StandardCharsets#UTF_8} 。
+     * 优先使用用户指定的字符集，其次侦测操作系统声明的控制台字符集；若无法侦测则使用 {@link StandardCharsets#UTF_8}。
      *
      * @param userset 用户指定的字符集，空值表示未指定。
      * @return 最终使用的字符集。
@@ -593,19 +604,19 @@ public class CLIUtil {
                 charset = Charset.forName(userset);
             } else {
                 /* 不存在用户输入，尝试解析系统声明的控制台字符集。 */
-                // Java 17引入的平台编码属性
+                // Java 17 引入的平台编码属性
                 String nativeEncoding = System.getProperty("native.encoding");
                 if (TextUtil.isNotBlank(nativeEncoding)) {
                     charset = Charset.forName(nativeEncoding);
                 } else {
-                    // 如果当前环境低于Java 17，则使用SUN提供的隐藏属性。
+                    // 如果当前环境低于 Java 17，则使用 SUN 提供的隐藏属性。
                     String internalEncoding = System.getProperty("sun.jnu.encoding");
                     charset = Charset.forName(internalEncoding);
                 }
             }
         } catch (Exception e) {
             // 解析失败，保持默认值。
-            logger.error("Invalid charset [{}], fallback to [UTF-8]!", userset);
+            logger.error("SelectCharset - Invalid charset [{}], fallback to [UTF-8]!", userset);
         }
 
         return charset;
