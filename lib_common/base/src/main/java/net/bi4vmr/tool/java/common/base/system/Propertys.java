@@ -46,4 +46,9 @@ public class Propertys {
      * 系统属性：当前 JRE 所在目录。
      */
     public static final String JAVA_HOME = "java.home";
+
+
+    private Propertys() {
+        // 静态工具类，无需实例化。
+    }
 }

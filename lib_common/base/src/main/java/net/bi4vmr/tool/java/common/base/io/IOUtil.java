@@ -64,6 +64,9 @@ public class IOUtil {
     public final static int BUFFER_SIZE_32MB = 32 * 1024 * 1024;
 
 
+    /**
+     * 构造方法。
+     */
     protected IOUtil() {
         // 静态工具类，无需实例化。
     }

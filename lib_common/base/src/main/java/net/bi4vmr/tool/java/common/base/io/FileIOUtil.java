@@ -251,9 +251,10 @@ public class FileIOUtil extends IOUtil {
      * 该方法仅适用于简短的数据读取场景，无法处理长度超过 {@code 2GiB} 的部分，这是因为数组容量受到 {@link Integer#MAX_VALUE} 的限制，
      * 且读取过多数据可能导致内存溢出。对于数据量较大的场景，调用者可以分段读取并进行处理。
      *
-     * @param fd     文件描述符。
-     * @param offset 起始位置（从 {@code 0} 开始计数）。
-     * @param length 读取字节数。
+     * @param fd         文件描述符。
+     * @param offset     起始位置（从 {@code 0} 开始计数）。
+     * @param length     读取字节数。
+     * @param bufferSize 缓冲区容量（单位：字节）。
      * @return 二进制数据。读取失败时将返回空值。
      */
     public static byte[] readAsBytes(FileDescriptor fd, long offset, int length, int bufferSize) {
@@ -295,6 +296,7 @@ public class FileIOUtil extends IOUtil {
      * @param offset 起始位置（从 {@code 0} 开始计数）。
      * @param length 读取字节数。
      * @return 十六进制文本。永不为空值。
+     * @throws IOException 发生 I/O 错误。
      */
     public static String readAsHexTextUnsafe(File file, long offset, int length) throws IOException {
         byte[] datas = readAsBytesUnsafe(file, offset, length);
@@ -308,6 +310,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param file 目标文件。
      * @return 十六进制文本。永不为空值。
+     * @throws IOException 发生 I/O 错误。
      */
     public static String readAsHexTextUnsafe(File file) throws IOException {
         return readAsHexTextUnsafe(file, 0L, Integer.MAX_VALUE);
@@ -360,6 +363,7 @@ public class FileIOUtil extends IOUtil {
      * @param stream     输入流。
      * @param file       目标文件。
      * @param bufferSize 缓冲区大小（字节）。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(InputStream stream, File file, int bufferSize) throws IOException {
         // 校验输入参数
@@ -390,6 +394,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param stream 输入流。
      * @param file   目标文件。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(InputStream stream, File file) throws IOException {
         saveToFileUnsafe(stream, file, BUFFER_SIZE_DEFAULT);
@@ -422,6 +427,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param stream 输入流。
      * @param file   目标文件。
+     * @return {@code true} 表示操作成功；{@code false} 表示操作失败。
      */
     public static boolean saveToFile(InputStream stream, File file) {
         return saveToFile(stream, file, BUFFER_SIZE_DEFAULT);
@@ -438,6 +444,7 @@ public class FileIOUtil extends IOUtil {
      * @param stream     {@link ByteArrayOutputStream}实例。
      * @param file       目标文件。
      * @param bufferSize 缓冲区大小（字节）。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(ByteArrayOutputStream stream, File file, int bufferSize) throws IOException {
         ByteArrayInputStream input = new ByteArrayInputStream(stream.toByteArray());
@@ -451,6 +458,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param stream {@link ByteArrayOutputStream}实例。
      * @param file   目标文件。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(ByteArrayOutputStream stream, File file) throws IOException {
         saveToFileUnsafe(stream, file, BUFFER_SIZE_DEFAULT);
@@ -481,6 +489,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param stream {@link ByteArrayOutputStream}实例。
      * @param file   目标文件。
+     * @return {@code true} 表示操作成功；{@code false} 表示操作失败。
      */
     public static boolean saveToFile(ByteArrayOutputStream stream, File file) {
         return saveToFile(stream, file, BUFFER_SIZE_DEFAULT);
@@ -497,6 +506,7 @@ public class FileIOUtil extends IOUtil {
      * @param data       字节数组。
      * @param file       目标文件。
      * @param bufferSize 缓冲区大小（字节）。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(byte[] data, File file, int bufferSize) throws IOException {
         ByteArrayInputStream input = new ByteArrayInputStream(data);
@@ -510,6 +520,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param data 字节数组。
      * @param file 目标文件。
+     * @throws IOException 发生 I/O 错误。
      */
     public static void saveToFileUnsafe(byte[] data, File file) throws IOException {
         saveToFileUnsafe(data, file, BUFFER_SIZE_DEFAULT);
@@ -521,6 +532,7 @@ public class FileIOUtil extends IOUtil {
      * @param data       字节数组。
      * @param file       目标文件。
      * @param bufferSize 缓冲区大小（字节）。
+     * @return {@code true} 表示操作成功；{@code false} 表示操作失败。
      */
     public static boolean saveToFile(byte[] data, File file, int bufferSize) {
         try {
@@ -539,6 +551,7 @@ public class FileIOUtil extends IOUtil {
      *
      * @param data 字节数组。
      * @param file 目标文件。
+     * @return {@code true} 表示操作成功；{@code false} 表示操作失败。
      */
     public static boolean saveToFile(byte[] data, File file) {
         return saveToFile(data, file, BUFFER_SIZE_DEFAULT);

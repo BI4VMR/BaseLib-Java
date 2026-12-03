@@ -4,6 +4,7 @@ import net.bi4vmr.tool.java.common.base.system.CLIUtil;
 import net.bi4vmr.tool.java.common.base.system.SystemUtil;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -217,9 +218,12 @@ public class FileUtil {
      *
      * @param file 目标文件。
      * @param time 目标时间。
-     * @return 修改成功时返回 {@code true} ；修改失败时返回 {@code false} 。
+     * @return 修改成功时返回 {@code true}；修改失败时返回 {@code false}。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static boolean setCreateTime(File file, ZonedDateTime time) {
+    public static boolean setCreateTime(File file, ZonedDateTime time)
+            throws IOException, InterruptedException {
         String timeText = time.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         List<String> command = Arrays.asList(
                 "powershell", "-Command",
@@ -227,6 +231,7 @@ public class FileUtil {
                 "-Path '" + file.getAbsolutePath() + "'",
                 "-Name CreationTime",
                 "-Value '" + timeText + "'\"");
+
         int status = CLIUtil.runForStatus(command.toArray(new String[0]));
         return CLIUtil.isSuccess(status);
     }
@@ -238,9 +243,12 @@ public class FileUtil {
      *
      * @param path 目标文件路径。
      * @param time 目标时间。
-     * @return 修改成功时返回 {@code true} ；修改失败时返回 {@code false} 。
+     * @return 修改成功时返回 {@code true}；修改失败时返回 {@code false}。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static boolean setCreateTime(String path, ZonedDateTime time) {
+    public static boolean setCreateTime(String path, ZonedDateTime time)
+            throws IOException, InterruptedException {
         return setCreateTime(new File(path), time);
     }
 
@@ -251,9 +259,12 @@ public class FileUtil {
      *
      * @param file      目标文件。
      * @param timestamp 目标时间（时间戳）。
-     * @return 修改成功时返回 {@code true} ；修改失败时返回 {@code false} 。
+     * @return 修改成功时返回 {@code true}；修改失败时返回 {@code false}。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static boolean setCreateTime(File file, long timestamp) {
+    public static boolean setCreateTime(File file, long timestamp)
+            throws IOException, InterruptedException {
         ZonedDateTime utcTime = Instant.ofEpochMilli(timestamp).atZone(ZoneOffset.UTC);
         return setCreateTime(file, utcTime);
     }
@@ -265,9 +276,12 @@ public class FileUtil {
      *
      * @param path      目标文件路径。
      * @param timestamp 目标时间（时间戳）。
-     * @return 修改成功时返回 {@code true} ；修改失败时返回 {@code false} 。
+     * @return 修改成功时返回 {@code true}；修改失败时返回 {@code false}。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static boolean setCreateTime(String path, long timestamp) {
+    public static boolean setCreateTime(String path, long timestamp)
+            throws IOException, InterruptedException {
         return setCreateTime(new File(path), timestamp);
     }
 
@@ -291,6 +305,8 @@ public class FileUtil {
      *                .redirectInput(ProcessBuilder.Redirect.DISCARD)
      *                .start();}
      * </pre>
+     *
+     * @return 虚空文件节点。
      */
     public static File getNullFile() {
         if (SystemUtil.isWindows()) {

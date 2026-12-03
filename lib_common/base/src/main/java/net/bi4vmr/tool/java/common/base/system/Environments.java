@@ -42,4 +42,9 @@ public class Environments {
      * Windows 专有变量，值为当前用户的域内不可漫游数据目录，通常是 {@code C:\Users\<用户名>\AppData\Local\ } 。
      */
     public static final String APPDATA_LOCAL = "LOCALAPPDATA";
+
+
+    private Environments() {
+        // 静态工具类，无需实例化。
+    }
 }

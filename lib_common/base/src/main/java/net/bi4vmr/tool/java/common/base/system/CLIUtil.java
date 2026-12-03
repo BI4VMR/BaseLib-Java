@@ -4,6 +4,7 @@ import net.bi4vmr.tool.java.common.base.file.FileUtil;
 import net.bi4vmr.tool.java.common.base.general.TextUtil;
 import net.bi4vmr.tool.java.common.base.io.BaseIOUtil;
 import net.bi4vmr.tool.java.common.base.io.IOUtil;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,11 +45,11 @@ public class CLIUtil {
      *
      * @param command       命令数组。
      * @param redirectError 是否将错误输出重定向到标准输出。
-     * @return 已启动的子进程。
-     * @throws IOException 进程启动失败。
+     * @return 已启动的子进程。永不为空值，出错时将抛出异常。
+     * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String[] command, boolean redirectError) throws IOException {
-        logger.debug("Run - Invoked. CLI:{}", Arrays.toString(command));
+        logger.debug("Run - Invoked. CMD:{}", Arrays.toString(command));
         return new ProcessBuilder(command)
                 .redirectErrorStream(redirectError)
                 .start();
@@ -60,8 +61,8 @@ public class CLIUtil {
      * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String[], boolean)}。
      *
      * @param command 命令数组。
-     * @return 已启动的子进程。
-     * @throws IOException 进程启动失败。
+     * @return 已启动的子进程。永不为空值，出错时将抛出异常。
+     * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String... command) throws IOException {
         return run(command, true);
@@ -74,8 +75,8 @@ public class CLIUtil {
      *
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
-     * @return 已启动的子进程。
-     * @throws IOException 进程启动失败。
+     * @return 已启动的子进程。永不为空值，出错时将抛出异常。
+     * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String command, boolean redirectError) throws IOException {
         return run(parseCommand(command), redirectError);
@@ -87,8 +88,8 @@ public class CLIUtil {
      * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String, boolean)}。
      *
      * @param command 命令语句。
-     * @return 已启动的子进程。
-     * @throws IOException 进程启动失败。
+     * @return 已启动的子进程。永不为空值，出错时将抛出异常。
+     * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String command) throws IOException {
         return run(command, true);
@@ -105,19 +106,23 @@ public class CLIUtil {
      * @param command  命令数组。
      * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
      * @param timeUnit 等待时长单位。空值表示无限期等待。
-     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在；特殊值 {@code -2} 表示命令执行超时。
+     * @return 状态码。特殊值 {@code -1} 表示目标进程未在预期时间内结束。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static int runForStatus(String[] command, long timeout, TimeUnit timeUnit) {
-        logger.debug("RunForStatus - Invoked. Timeout:[{}] TimeUnit:[{}] CLI:{}", timeout, timeUnit, Arrays.toString(command));
+    public static int runForStatus(String[] command, long timeout, TimeUnit timeUnit)
+            throws IOException, InterruptedException {
+        logger.debug("RunForStatus - Invoked. Timeout:[{}] TimeUnit:[{}] CMD:{}", timeout, timeUnit, Arrays.toString(command));
 
         int status;
+        Process process = new ProcessBuilder(command)
+                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
+                .redirectInput(FileUtil.getNullFile())
+                // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
+                .redirectOutput(FileUtil.getNullFile())
+                .redirectError(FileUtil.getNullFile())
+                .start();
         try {
-            Process process = new ProcessBuilder(command)
-                    // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
-                    .redirectInput(FileUtil.getNullFile())
-                    .redirectError(FileUtil.getNullFile())
-                    .start();
-
             if (timeout <= 0 || timeUnit == null) {
                 status = process.waitFor();
             } else {
@@ -125,16 +130,13 @@ public class CLIUtil {
                 if (success) {
                     status = process.exitValue();
                 } else {
-                    status = -2;
+                    status = -1;
                 }
             }
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
             }
-
-            logger.error("RunForStatus - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
-            status = -1;
         }
 
         return status;
@@ -146,11 +148,15 @@ public class CLIUtil {
      * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
      * {@link #runForStatus(String[], long, TimeUnit)}。
      *
+     * @param command  命令语句。
      * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
      * @param timeUnit 等待时长单位。空值表示无限期等待。
-     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在；特殊值 {@code -2} 表示命令执行超时。
+     * @return 状态码。特殊值 {@code -1} 表示目标进程未在预期时间内结束。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static int runForStatus(String command, long timeout, TimeUnit timeUnit) {
+    public static int runForStatus(String command, long timeout, TimeUnit timeUnit)
+            throws IOException, InterruptedException {
         return runForStatus(parseCommand(command), timeout, timeUnit);
     }
 
@@ -163,9 +169,12 @@ public class CLIUtil {
      * 请使用 {@link #runForStatus(String)} 方法。
      *
      * @param command 命令数组。
-     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在。
+     * @return 状态码。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static int runForStatus(String... command) {
+    public static int runForStatus(String... command)
+            throws IOException, InterruptedException {
         return runForStatus(command, -1, null);
     }
 
@@ -176,9 +185,12 @@ public class CLIUtil {
      * {@link #run(String, boolean)}。
      *
      * @param command 命令语句。
-     * @return 状态码。特殊值 {@code -1} 表示命令执行错误，例如：命令不存在。
+     * @return 状态码。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static int runForStatus(String command) {
+    public static int runForStatus(String command)
+            throws IOException, InterruptedException {
         return runForStatus(parseCommand(command));
     }
 
@@ -223,35 +235,36 @@ public class CLIUtil {
      * @param command       命令数组。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本，按行分隔。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static List<String> runForLines(String[] command, boolean redirectError, String charset) {
-        logger.debug("RunForLines - Invoked. RedirectError:[{}] Charset:[{}] CLI:{}", redirectError, charset, Arrays.toString(command));
+    public static List<String> runForLines(String[] command, boolean redirectError, String charset)
+            throws IOException, InterruptedException {
+        logger.debug("RunForLines - Invoked. RedirectError:[{}] Charset:[{}] CMD:{}", redirectError, charset, Arrays.toString(command));
+        ProcessBuilder pb = new ProcessBuilder(command)
+                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
+                .redirectInput(FileUtil.getNullFile())
+                .redirectErrorStream(redirectError);
+
+        // 不关心错误输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
+        if (!redirectError) {
+            pb.redirectError(FileUtil.getNullFile());
+        }
+
+        Process process = pb.start();
 
         try {
-            ProcessBuilder pb = new ProcessBuilder(command)
-                    .redirectErrorStream(redirectError);
-
-            // 不关心错误输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
-            if (!redirectError) {
-                pb.redirectError(FileUtil.getNullFile());
-            }
-
-            Process process = pb.start();
-
             // 阻塞直至所有输出内容都读取完毕
             List<String> result =
-                    BaseIOUtil.readAsLines(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
+                    BaseIOUtil.readAsLinesUnsafe(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
             // 输出流结束后，等待进程终止再返回内容。
             process.waitFor();
             return result;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
             }
-
-            logger.error("RunForLines - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
-            return null;
         }
     }
 
@@ -266,9 +279,12 @@ public class CLIUtil {
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本，按行分隔。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static List<String> runForLines(String command, boolean redirectError, String charset) {
+    public static List<String> runForLines(String command, boolean redirectError, String charset)
+            throws IOException, InterruptedException {
         return runForLines(parseCommand(command), redirectError, charset);
     }
 
@@ -281,9 +297,12 @@ public class CLIUtil {
      * {@link #runForLines(String[], boolean, String)}。
      *
      * @param command 命令语句。
-     * @return 命令输出文本，按行分隔。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本，按行分隔。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static List<String> runForLines(String command) {
+    public static List<String> runForLines(String command)
+            throws IOException, InterruptedException {
         return runForLines(parseCommand(command), true, null);
     }
 
@@ -300,11 +319,14 @@ public class CLIUtil {
      * @param command       命令数组。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForText(String[] command, boolean redirectError, String charset) {
+    public static String runForText(String[] command, boolean redirectError, String charset)
+            throws IOException, InterruptedException {
         List<String> lines = runForLines(command, redirectError, charset);
-        return (lines == null) ? null : String.join("\n", lines);
+        return String.join("\n", lines);
     }
 
     /**
@@ -316,9 +338,12 @@ public class CLIUtil {
      * 请使用 {@link #runForText(String)} 方法。
      *
      * @param command 命令数组。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForText(String... command) {
+    public static String runForText(String... command)
+            throws IOException, InterruptedException {
         return runForText(command, true, null);
     }
 
@@ -333,11 +358,14 @@ public class CLIUtil {
      * @param command       命令语句。
      * @param redirectError 是否将错误输出重定向到标准输出。
      * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForText(String command, boolean redirectError, String charset) {
+    public static String runForText(String command, boolean redirectError, String charset)
+            throws IOException, InterruptedException {
         List<String> lines = runForLines(command, redirectError, charset);
-        return (lines == null) ? null : String.join("\n", lines);
+        return String.join("\n", lines);
     }
 
     /**
@@ -349,9 +377,12 @@ public class CLIUtil {
      * {@link #runForText(String, boolean, String)}。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForText(String command) {
+    public static String runForText(String command)
+            throws IOException, InterruptedException {
         return runForText(command, true, null);
     }
 
@@ -367,29 +398,30 @@ public class CLIUtil {
      *
      * @param command 命令数组。
      * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String[] command, String charset) {
-        logger.debug("RunForError - Invoked. Charset:[{}] CLI:{}", charset, Arrays.toString(command));
+    public static String runForError(String[] command, String charset)
+            throws IOException, InterruptedException {
+        logger.debug("RunForError - Invoked. Charset:[{}] CMD:{}", charset, Arrays.toString(command));
+        Process process = new ProcessBuilder(command)
+                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
+                .redirectInput(FileUtil.getNullFile())
+                .redirectOutput(FileUtil.getNullFile())
+                .start();
 
         try {
-            Process process = new ProcessBuilder(command)
-                    .redirectInput(FileUtil.getNullFile())
-                    .start();
-
             // 阻塞直至所有输出内容都读取完毕
             String result =
-                    BaseIOUtil.readAsText(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
+                    BaseIOUtil.readAsTextUnsafe(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
             // 输出流结束后，等待进程终止再返回内容。
             process.waitFor();
             return result;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
             }
-
-            logger.error("RunForError - Failed to run command! Reason:{} - [{}]", e.getClass().getSimpleName(), e.getMessage());
-            return null;
         }
     }
 
@@ -404,9 +436,12 @@ public class CLIUtil {
      * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
      * @param command 命令数组。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String... command) {
+    public static String runForError(String... command)
+            throws IOException, InterruptedException {
         return runForError(command, null);
     }
 
@@ -422,9 +457,12 @@ public class CLIUtil {
      *
      * @param command 命令语句。
      * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String command, String charset) {
+    public static String runForError(String command, String charset)
+            throws IOException, InterruptedException {
         return runForError(parseCommand(command), charset);
     }
 
@@ -439,9 +477,12 @@ public class CLIUtil {
      * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8)。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。空值表示命令执行错误，例如：命令不存在。
+     * @return 命令输出文本。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String command) {
+    public static String runForError(String command)
+            throws IOException, InterruptedException {
         return runForError(parseCommand(command), null);
     }
 
@@ -538,23 +579,38 @@ public class CLIUtil {
      *
      * @param name 程序名称。
      * @return `true` 表示程序存在；`false` 表示程序不存在。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static boolean hasExecutable(String name) {
+    public static boolean hasExecutable(String name)
+            throws IOException, InterruptedException {
         String detectProgram = SystemUtil.isWindows() ? "where" : "which";
-        int status = CLIUtil.runForStatus(detectProgram + " " + name);
+        String[] cmds = {detectProgram, name};
+
+        // 检测命令应当快速返回，若阻塞时间过长则认为目标程序不存在。
+        int status = CLIUtil.runForStatus(cmds, 3, TimeUnit.SECONDS);
         return CLIUtil.isSuccess(status);
     }
 
     /**
      * 终止进程。
      * <p>
-     * 首先向进程发送终止信号，阻塞当前线程并等待最多 {@code timeout} 毫秒，如果该时长内目标进程仍未终止，则强制杀死进程。
+     * 首先向进程发送终止信号，阻塞当前线程并等待最多 {@code timeout} 时间，如果该时长内目标进程仍未终止，则强制杀死进程。
+     * <p>
+     * 如果等待期间收到中断信号，则立刻强制杀死进程。
      *
-     * @param process 目标进程。
-     * @param timeout 最大等待时长。
+     * @param process  目标进程。
+     * @param timeout  最大等待时长。
+     * @param timeUnit 等待时长单位。
      */
     public static void stopProcess(Process process, long timeout, TimeUnit timeUnit) {
         if (process == null) {
+            logger.debug("StopProcess - Process is NULL, ignore.");
+            return;
+        }
+
+        if (!process.isAlive()) {
+            logger.debug("StopProcess - Process is inactive, ignore.");
             return;
         }
 
@@ -571,8 +627,11 @@ public class CLIUtil {
                 process.destroyForcibly();
             }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             logger.warn("StopProcess - Thread interrupted while waiting for process destroy!");
+            // 收到中断信号，立刻强制杀死进程。
+            process.destroyForcibly();
+            // 恢复中断状态，确保外部观察者看到的线程状态与实际一致。
+            Thread.currentThread().interrupt();
         }
     }
 
