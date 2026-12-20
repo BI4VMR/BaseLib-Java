@@ -1,5 +1,6 @@
 package net.bi4vmr.tool.java.common.base.system;
 
+import net.bi4vmr.tool.java.common.base.file.FilePathUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -8,7 +9,7 @@ import java.io.File;
 /**
  * 设备与系统工具。
  * <p>
- * 获取硬件平台、操作系统、 JVM 等环境信息。
+ * 获取硬件平台、操作系统、JVM 等环境信息。
  *
  * @author bi4vmr@outlook.com
  * @since 1.0.0
@@ -67,30 +68,41 @@ public class SystemUtil {
     }
 
     /**
-     * 判断当前操作系统是否为 Windows 。
+     * 判断当前操作系统是否为 Windows。
      *
-     * @return {@code true} 表示操作系统为 Windows ； {@code false} 表示其他系统。
+     * @return {@code true} 表示操作系统为 Windows；{@code false} 表示其他系统。
      */
     public static boolean isWindows() {
         return getOSType() == OSType.WINDOWS;
     }
 
     /**
-     * 判断当前操作系统是否为 Linux 。
+     * 判断当前操作系统是否为 Linux。
      *
-     * @return {@code true} 表示操作系统为 Linux ； {@code false} 表示其他系统。
+     * @return {@code true} 表示操作系统为 Linux；{@code false} 表示其他系统。
      */
     public static boolean isLinux() {
         return getOSType() == OSType.LINUX;
     }
 
     /**
-     * 判断当前操作系统是否为 MacOS 。
+     * 判断当前操作系统是否为 MacOS。
      *
-     * @return {@code true} 表示操作系统为 MacOS ； {@code false} 表示其他系统。
+     * @return {@code true} 表示操作系统为 MacOS；{@code false} 表示其他系统。
      */
     public static boolean isMacOS() {
         return getOSType() == OSType.MACOS;
+    }
+
+    /**
+     * 判断当前操作系统是否属于 Unix 系列。
+     * <p>
+     * 目前能够识别 Linux 与 MacOS 系统。
+     *
+     * @return {@code true} 表示操作系统属于 Unix 系列；{@code false} 表示不属于。
+     */
+    public static boolean isUnix() {
+        return getOSType() == OSType.LINUX || getOSType() == OSType.MACOS;
     }
 
     /**
@@ -197,9 +209,30 @@ public class SystemUtil {
     }
 
     /**
+     * 获取根目录。
+     *
+     * @return 根目录。
+     */
+    public static File getRootDirectory() {
+        if (isWindows()) {
+            String path = System.getenv(Environments.SYSTEM_DRIVE);
+            if (path != null) {
+                // 已从环境变量获取安装盘符
+                return new File(path + "\\");
+            } else {
+                // 无法从环境变量获取安装盘符，回退到默认盘符。
+                return new File(FilePathUtil.PATH_ROOT_WINDOWS);
+            }
+        }
+
+        // 其他平台默认返回 Unix 根目录。
+        return new File(FilePathUtil.PATH_ROOT_UNIX);
+    }
+
+    /**
      * 获取当前用户的可漫游数据目录。
      * <p>
-     * Windows 专有变量，值为当前用户的域内可漫游数据目录，通常是 {@code C:\Users\<用户名>\AppData\Roaming\ } 。
+     * Windows 专有变量，值为当前用户的域内可漫游数据目录，通常是 {@code C:\Users\<用户名>\AppData\Roaming\}。
      *
      * @return 数据目录。
      */
@@ -216,7 +249,7 @@ public class SystemUtil {
     /**
      * 获取当前用户的不可漫游数据目录。
      * <p>
-     * Windows 专有变量，值为当前用户的域内不可漫游数据目录，通常是 {@code C:\Users\<用户名>\AppData\Local\ } 。
+     * Windows 专有变量，值为当前用户的域内不可漫游数据目录，通常是 {@code C:\Users\<用户名>\AppData\Local\}。
      *
      * @return 数据目录。
      */

@@ -11,17 +11,17 @@ import net.bi4vmr.tool.java.common.base.general.TextUtil;
 public enum OSType {
 
     /**
-     * Microsoft Windows .
+     * Microsoft Windows。
      */
     WINDOWS("windows"),
 
     /**
-     * GNU/Linux .
+     * GNU/Linux。
      */
     LINUX("linux"),
 
     /**
-     * Apple MacOS .
+     * Apple MacOS。
      */
     MACOS("macos", "mac os"),
 
@@ -47,7 +47,7 @@ public enum OSType {
      * 判断输入值是否能够匹配当前系统的任意别名。
      *
      * @param input 输入参数。
-     * @return {@code true} 表示别名匹配成功； {@code false} 表示别名匹配失败。
+     * @return {@code true} 表示别名匹配成功；{@code false} 表示别名匹配失败。
      */
     public boolean isAliasMatch(String input) {
         if (TextUtil.isBlank(input)) {

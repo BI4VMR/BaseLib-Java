@@ -1,6 +1,7 @@
 package net.bi4vmr.tool.java.common.base.file;
 
 import net.bi4vmr.tool.java.common.base.general.TextUtil;
+import net.bi4vmr.tool.java.common.base.system.SystemUtil;
 
 /**
  * 文件路径工具。
@@ -11,6 +12,19 @@ import net.bi4vmr.tool.java.common.base.general.TextUtil;
  * @since 1.0.0
  */
 public class FilePathUtil {
+
+    /**
+     * 知名路径：Unix 系平台根目录。
+     */
+    public static final String PATH_ROOT_UNIX = "/";
+
+    /**
+     * 知名路径：Windows 平台根目录。
+     * <p>
+     * 默认路径，假定系统盘符为 C 盘，仅作为无法获取系统盘符时的后备方式。在大部分场景中应当使用 {@link SystemUtil#getRootDirectory()} 方法。
+     */
+    public static final String PATH_ROOT_WINDOWS = "C:\\";
+
 
     private FilePathUtil() {
         // 静态工具类，无需实例化。
