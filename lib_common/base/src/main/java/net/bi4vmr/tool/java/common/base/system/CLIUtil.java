@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 命令行工具。
@@ -387,37 +388,58 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并获取错误输出。
+     * 执行命令并获取结果。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
+     * 阻塞调用线程，直到目标进程完成，分别读取标准输出与错误输出，并将状态码、标准输出、错误输出包装为 {@link CLIResult} 返回。
      * <p>
      * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
-     * 请使用 {@link #runForError(String, String)} 方法。
+     * 请使用 {@link #runForResult(String, boolean, String)} 方法。
      * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
+     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
-     * @param command 命令数组。
-     * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @param command       命令数组。
+     * @param redirectError 是否将错误输出重定向到标准输出。
+     * @param charset       字符集名称。空值表示自动侦测。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String[] command, String charset)
+    public static CLIResult runForResult(String[] command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        logger.debug("RunForError - Invoked. Charset:[{}] CMD:{}", charset, Arrays.toString(command));
+        logger.debug("RunForResult - Invoked. Charset:[{}] CMD:{}", charset, Arrays.toString(command));
         Process process = new ProcessBuilder(command)
                 // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
                 .redirectInput(FileUtil.getNullFile())
-                .redirectOutput(FileUtil.getNullFile())
+                .redirectErrorStream(redirectError)
                 .start();
 
+        Charset targetCharset = selectCharset(charset);
+
+        // 在子线程读取错误输出
+        AtomicReference<List<String>> stderrHolder = new AtomicReference<>();
+        AtomicReference<IOException> errorException = new AtomicReference<>();
+        Thread errorReadThread = new Thread(() -> {
+            try {
+                List<String> errorLines = BaseIOUtil.readAsLinesUnsafe(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, targetCharset);
+                stderrHolder.set(errorLines);
+            } catch (IOException e) {
+                errorException.set(e);
+            }
+        }, "CLIUtil-ErrorRead");
+        errorReadThread.setDaemon(true);
+
         try {
-            // 阻塞直至所有输出内容都读取完毕
-            String result =
-                    BaseIOUtil.readAsTextUnsafe(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
-            // 输出流结束后，等待进程终止再返回内容。
-            process.waitFor();
-            return result;
+            errorReadThread.start();
+            // 同步读取标准输出，并等待进程完成。
+            List<String> outputLines = BaseIOUtil.readAsLinesUnsafe(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, targetCharset);
+            int status = process.waitFor();
+            errorReadThread.join();
+
+            if (errorException.get() != null) {
+                throw errorException.get();
+            }
+
+            return new CLIResult(status, outputLines, stderrHolder.get());
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
@@ -426,64 +448,53 @@ public class CLIUtil {
     }
 
     /**
-     * 执行命令并获取错误输出。
+     * 执行命令并获取结果。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
-     * <p>
-     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
-     * 请使用 {@link #runForError(String, String)} 方法。
-     * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
+     * 简化方法，不重定向错误输出，自动侦测字符集，其他行为详见 {@link #runForResult(String[], boolean, String)}。
      *
      * @param command 命令数组。
-     * @return 命令输出文本。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String... command)
+    public static CLIResult runForResult(String... command)
             throws IOException, InterruptedException {
-        return runForError(command, null);
+        return runForResult(command, false, null);
     }
 
     /**
-     * 执行命令并获取错误输出。
+     * 执行命令并获取结果。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，返回错误输出文本（可能带有换行符）。
+     * 先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给
+     * {@link ProcessBuilder} 执行，其他行为详见 {@link #runForResult(String[], boolean, String)}。
      * <p>
-     * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
-     * {@link #runForError(String[], String)}。
-     * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
+     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
-     * @param command 命令语句。
-     * @param charset 字符集名称。空值表示自动侦测。
-     * @return 命令输出文本。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @param command       命令语句。
+     * @param redirectError 是否将错误输出重定向到标准输出。
+     * @param charset       字符集名称。空值表示自动侦测。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String command, String charset)
+    public static CLIResult runForResult(String command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        return runForError(parseCommand(command), charset);
+        return runForResult(parseCommand(command), redirectError, charset);
     }
 
     /**
-     * 执行命令并获取错误输出。
+     * 执行命令并获取结果。
      * <p>
-     * 执行命令并阻塞当前线程，然后读取所有错误输出数据并转为文本。
-     * <p>
-     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
-     * {@link #runForError(String[], String)}。
-     * <p>
-     * 解析输出文本时字符集的优先级为：参数指定 > JVM编码 > 默认值 (UTF-8)。
+     * 简化方法，不重定向错误输出，自动侦测字符集，其他行为详见 {@link #runForResult(String, boolean, String)}。
      *
      * @param command 命令语句。
-     * @return 命令输出文本。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForError(String command)
+    public static CLIResult runForResult(String command)
             throws IOException, InterruptedException {
-        return runForError(parseCommand(command), null);
+        return runForResult(parseCommand(command), false, null);
     }
 
     /**
