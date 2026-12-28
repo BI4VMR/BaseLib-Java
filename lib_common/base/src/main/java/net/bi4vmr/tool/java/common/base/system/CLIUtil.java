@@ -3,7 +3,6 @@ package net.bi4vmr.tool.java.common.base.system;
 import net.bi4vmr.tool.java.common.base.file.FileUtil;
 import net.bi4vmr.tool.java.common.base.general.TextUtil;
 import net.bi4vmr.tool.java.common.base.io.BaseIOUtil;
-import net.bi4vmr.tool.java.common.base.io.IOUtil;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -97,6 +97,193 @@ public class CLIUtil {
     }
 
     /**
+     * 执行命令并获取结果。
+     * <p>
+     * 阻塞调用线程，直到命令进程完成或到达超时时限，将状态码、标准输出与错误输出数据包装为 {@link CLIResult} 返回。
+     * <p>
+     * 本方法将暂存命令输出数据至内存，对于不关心的通道应配置为丢弃；对于数据量较大的场景，请自行分批处理，不得使用本方法。
+     * <p>
+     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
+     * 请使用 {@link #runForResult(String, CLIConfig)} 方法。
+     *
+     * @param command 命令数组。
+     * @param config  执行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws TimeoutException     已配置超时时间且命令执行超时。
+     * @throws InterruptedException 等待命令进程完成时收到中断信号。
+     */
+    public static CLIResult runForResult(String[] command, CLIConfig config)
+            throws IOException, TimeoutException, InterruptedException {
+        logger.debug("RunForResult - Invoked. CMD:{}", Arrays.toString(command));
+
+        // 如果未指定配置，则使用默认配置。
+        if (config == null) {
+            config = new CLIConfig();
+        }
+
+        /* 设置进程属性 */
+        ProcessBuilder builder = new ProcessBuilder(command);
+
+        // 重定向标准输入
+        if (config.getRedirectInput() != null) {
+            builder.redirectInput(config.getRedirectInput());
+        }
+
+        // 是否重定向错误输出至标准输出
+        builder.redirectErrorStream(config.isRedirectErrorToOutput());
+
+        // 重定向标准输出
+        boolean readOutput;
+        if (config.isDropOutput()) {
+            builder.redirectOutput(FileUtil.getNullFile());
+            readOutput = false;
+        } else if (config.getRedirectOutput() != null) {
+            builder.redirectOutput(config.getRedirectOutput());
+            readOutput = false;
+        } else {
+            readOutput = true;
+        }
+
+        // 重定向错误输出
+        boolean readError;
+        if (config.isRedirectErrorToOutput()) {
+            readError = false;
+        } else if (config.isDropError()) {
+            builder.redirectError(FileUtil.getNullFile());
+            readError = false;
+        } else if (config.getRedirectError() != null) {
+            builder.redirectError(config.getRedirectError());
+            readError = false;
+        } else {
+            readError = true;
+        }
+
+        /* 启动进程并读取输出流 */
+        AtomicReference<byte[]> stdoutHolder = new AtomicReference<>(new byte[0]);
+        AtomicReference<byte[]> stderrHolder = new AtomicReference<>(new byte[0]);
+
+        Process process = builder.start();
+
+        Thread outputReadThread = null;
+        if (readOutput) {
+            outputReadThread = new Thread(() -> {
+                byte[] outputBytes = BaseIOUtil.readAsBytes(process.getInputStream());
+                if (outputBytes != null) {
+                    stdoutHolder.set(outputBytes);
+                }
+            }, "CLIUtil-OutputRead");
+            outputReadThread.setDaemon(true);
+        }
+
+        Thread errorReadThread = null;
+        if (readError) {
+            errorReadThread = new Thread(() -> {
+                byte[] errorBytes = BaseIOUtil.readAsBytes(process.getErrorStream());
+                if (errorBytes != null) {
+                    stderrHolder.set(errorBytes);
+                }
+            }, "CLIUtil-ErrorRead");
+            errorReadThread.setDaemon(true);
+        }
+
+        int status;
+        try {
+            // 启动输出读取线程
+            if (outputReadThread != null) {
+                outputReadThread.start();
+            }
+            if (errorReadThread != null) {
+                errorReadThread.start();
+            }
+
+            // 等待进程完成
+            long timeout = config.getTimeout();
+            TimeUnit timeUnit = config.getTimeUnit();
+            if (timeout <= 0 || timeUnit == null) {
+                // 未指定超时时间，无限等待。
+                status = process.waitFor();
+            } else {
+                // 限时等待。
+                boolean success = process.waitFor(timeout, timeUnit);
+                if (success) {
+                    status = process.exitValue();
+                } else {
+                    status = -1;
+                }
+            }
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+
+        // 等待输出读取线程完成
+        if (outputReadThread != null) {
+            outputReadThread.join();
+        }
+        if (errorReadThread != null) {
+            errorReadThread.join();
+        }
+
+        // 检查是否超时
+        if (status == -1) {
+            throw new TimeoutException("Wait for process finish timeout!");
+        }
+
+        Charset charset = selectCharset(config.getCharset());
+        return new CLIResult(status, stdoutHolder.get(), stderrHolder.get(), charset);
+    }
+
+    /**
+     * 执行命令并获取结果。
+     * <p>
+     * 简化方法，使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。），其他行为详见 {@link #runForResult(String[], CLIConfig)}。
+     *
+     * @param command 命令数组。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
+     */
+    public static CLIResult runForResult(String... command)
+            throws IOException, InterruptedException {
+        return runForResultNoTimeout(command, new CLIConfig());
+    }
+
+    /**
+     * 执行命令并获取结果。
+     * <p>
+     * 先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他行为详见
+     * {@link #runForResult(String[], CLIConfig)}。
+     *
+     * @param command 命令语句。
+     * @param config  执行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws TimeoutException     已配置超时时间且命令执行超时。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
+     */
+    public static CLIResult runForResult(String command, CLIConfig config)
+            throws IOException, TimeoutException, InterruptedException {
+        return runForResult(parseCommand(command), config);
+    }
+
+    /**
+     * 执行命令并获取结果。
+     * <p>
+     * 简化方法，使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。），其他行为详见 {@link #runForResult(String, CLIConfig)}。
+     *
+     * @param command 命令语句。
+     * @return 命令执行结果。永不为空值，出错时将抛出异常。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
+     */
+    public static CLIResult runForResult(String command)
+            throws IOException, InterruptedException {
+        return runForResultNoTimeout(parseCommand(command), new CLIConfig());
+    }
+
+    /**
      * 执行命令并获取状态码。
      * <p>
      * 阻塞调用线程，在指定时间内等待目标进程完成，返回状态码。
@@ -113,34 +300,15 @@ public class CLIUtil {
      */
     public static int runForStatus(String[] command, long timeout, TimeUnit timeUnit)
             throws IOException, InterruptedException {
-        logger.debug("RunForStatus - Invoked. Timeout:[{}] TimeUnit:[{}] CMD:{}", timeout, timeUnit, Arrays.toString(command));
-
-        int status;
-        Process process = new ProcessBuilder(command)
-                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
-                .redirectInput(FileUtil.getNullFile())
-                // 不关心输出内容，但需要明确将它们丢弃，防止占用内存与死锁。
-                .redirectOutput(FileUtil.getNullFile())
-                .redirectError(FileUtil.getNullFile())
-                .start();
+        CLIConfig config = new CLIConfig()
+                .setDropOutput(true)
+                .setDropError(true)
+                .setTimeout(timeout, timeUnit);
         try {
-            if (timeout <= 0 || timeUnit == null) {
-                status = process.waitFor();
-            } else {
-                boolean success = process.waitFor(timeout, timeUnit);
-                if (success) {
-                    status = process.exitValue();
-                } else {
-                    status = -1;
-                }
-            }
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
+            return runForResult(command, config).getStatus();
+        } catch (TimeoutException e) {
+            return -1;
         }
-
-        return status;
     }
 
     /**
@@ -176,7 +344,10 @@ public class CLIUtil {
      */
     public static int runForStatus(String... command)
             throws IOException, InterruptedException {
-        return runForStatus(command, -1, null);
+        CLIConfig config = new CLIConfig()
+                .setDropOutput(true)
+                .setDropError(true);
+        return runForResultNoTimeout(command, config).getStatus();
     }
 
     /**
@@ -242,31 +413,11 @@ public class CLIUtil {
      */
     public static List<String> runForLines(String[] command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        logger.debug("RunForLines - Invoked. RedirectError:[{}] Charset:[{}] CMD:{}", redirectError, charset, Arrays.toString(command));
-        ProcessBuilder pb = new ProcessBuilder(command)
-                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
-                .redirectInput(FileUtil.getNullFile())
-                .redirectErrorStream(redirectError);
-
-        // 不关心错误输出内容时，需要明确将它们丢弃，防止占用内存与死锁。
-        if (!redirectError) {
-            pb.redirectError(FileUtil.getNullFile());
-        }
-
-        Process process = pb.start();
-
-        try {
-            // 阻塞直至所有输出内容都读取完毕
-            List<String> result =
-                    BaseIOUtil.readAsLinesUnsafe(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, selectCharset(charset));
-            // 输出流结束后，等待进程终止再返回内容。
-            process.waitFor();
-            return result;
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
+        CLIConfig config = new CLIConfig()
+                .setRedirectErrorToOutput(redirectError)
+                .setDropError(!redirectError)
+                .setCharset(charset);
+        return runForResultNoTimeout(command, config).getOutputLines();
     }
 
     /**
@@ -326,8 +477,11 @@ public class CLIUtil {
      */
     public static String runForText(String[] command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        List<String> lines = runForLines(command, redirectError, charset);
-        return String.join("\n", lines);
+        CLIConfig config = new CLIConfig()
+                .setRedirectErrorToOutput(redirectError)
+                .setDropError(!redirectError)
+                .setCharset(charset);
+        return runForResultNoTimeout(command, config).getOutputText();
     }
 
     /**
@@ -365,8 +519,11 @@ public class CLIUtil {
      */
     public static String runForText(String command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        List<String> lines = runForLines(command, redirectError, charset);
-        return String.join("\n", lines);
+        CLIConfig config = new CLIConfig()
+                .setRedirectErrorToOutput(redirectError)
+                .setDropError(!redirectError)
+                .setCharset(charset);
+        return runForResultNoTimeout(parseCommand(command), config).getOutputText();
     }
 
     /**
@@ -385,116 +542,6 @@ public class CLIUtil {
     public static String runForText(String command)
             throws IOException, InterruptedException {
         return runForText(command, true, null);
-    }
-
-    /**
-     * 执行命令并获取结果。
-     * <p>
-     * 阻塞调用线程，直到目标进程完成，分别读取标准输出与错误输出，并将状态码、标准输出、错误输出包装为 {@link CLIResult} 返回。
-     * <p>
-     * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
-     * 请使用 {@link #runForResult(String, boolean, String)} 方法。
-     * <p>
-     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
-     *
-     * @param command       命令数组。
-     * @param redirectError 是否将错误输出重定向到标准输出。
-     * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令执行结果。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
-     * @throws InterruptedException 等待目标进程完成时收到中断信号。
-     */
-    public static CLIResult runForResult(String[] command, boolean redirectError, String charset)
-            throws IOException, InterruptedException {
-        logger.debug("RunForResult - Invoked. Charset:[{}] CMD:{}", charset, Arrays.toString(command));
-        Process process = new ProcessBuilder(command)
-                // 将输入重定向到空文件，防止 `cat` 等命令后缺少参数导致无限等待。
-                .redirectInput(FileUtil.getNullFile())
-                .redirectErrorStream(redirectError)
-                .start();
-
-        Charset targetCharset = selectCharset(charset);
-
-        // 在子线程读取错误输出
-        AtomicReference<List<String>> stderrHolder = new AtomicReference<>();
-        AtomicReference<IOException> errorException = new AtomicReference<>();
-        Thread errorReadThread = new Thread(() -> {
-            try {
-                List<String> errorLines = BaseIOUtil.readAsLinesUnsafe(process.getErrorStream(), IOUtil.BUFFER_SIZE_DEFAULT, targetCharset);
-                stderrHolder.set(errorLines);
-            } catch (IOException e) {
-                errorException.set(e);
-            }
-        }, "CLIUtil-ErrorRead");
-        errorReadThread.setDaemon(true);
-
-        try {
-            errorReadThread.start();
-            // 同步读取标准输出，并等待进程完成。
-            List<String> outputLines = BaseIOUtil.readAsLinesUnsafe(process.getInputStream(), IOUtil.BUFFER_SIZE_DEFAULT, targetCharset);
-            int status = process.waitFor();
-            errorReadThread.join();
-
-            if (errorException.get() != null) {
-                throw errorException.get();
-            }
-
-            return new CLIResult(status, outputLines, stderrHolder.get());
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-        }
-    }
-
-    /**
-     * 执行命令并获取结果。
-     * <p>
-     * 简化方法，不重定向错误输出，自动侦测字符集，其他行为详见 {@link #runForResult(String[], boolean, String)}。
-     *
-     * @param command 命令数组。
-     * @return 命令执行结果。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
-     * @throws InterruptedException 等待目标进程完成时收到中断信号。
-     */
-    public static CLIResult runForResult(String... command)
-            throws IOException, InterruptedException {
-        return runForResult(command, false, null);
-    }
-
-    /**
-     * 执行命令并获取结果。
-     * <p>
-     * 先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给
-     * {@link ProcessBuilder} 执行，其他行为详见 {@link #runForResult(String[], boolean, String)}。
-     * <p>
-     * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
-     *
-     * @param command       命令语句。
-     * @param redirectError 是否将错误输出重定向到标准输出。
-     * @param charset       字符集名称。空值表示自动侦测。
-     * @return 命令执行结果。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
-     * @throws InterruptedException 等待目标进程完成时收到中断信号。
-     */
-    public static CLIResult runForResult(String command, boolean redirectError, String charset)
-            throws IOException, InterruptedException {
-        return runForResult(parseCommand(command), redirectError, charset);
-    }
-
-    /**
-     * 执行命令并获取结果。
-     * <p>
-     * 简化方法，不重定向错误输出，自动侦测字符集，其他行为详见 {@link #runForResult(String, boolean, String)}。
-     *
-     * @param command 命令语句。
-     * @return 命令执行结果。永不为空值，出错时将抛出异常。
-     * @throws IOException          进程启动失败或输出流读取失败。例如：命令的可执行文件不存在。
-     * @throws InterruptedException 等待目标进程完成时收到中断信号。
-     */
-    public static CLIResult runForResult(String command)
-            throws IOException, InterruptedException {
-        return runForResult(parseCommand(command), false, null);
     }
 
     /**
@@ -657,8 +704,29 @@ public class CLIUtil {
         stopProcess(process, 3, TimeUnit.SECONDS);
     }
 
+
     /**
-     * 选择解析输入流时所用的字符集。
+     * 执行命令并忽略超时异常。
+     * <p>
+     * 仅应在未配置超时时间的方法中使用。
+     *
+     * @param command 命令数组。
+     * @param config  配置实例。
+     * @return 命令执行结果。
+     * @throws IOException          进程启动失败或输出流读取失败。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
+     */
+    private static CLIResult runForResultNoTimeout(String[] command, CLIConfig config)
+            throws IOException, InterruptedException {
+        try {
+            return runForResult(command, config);
+        } catch (TimeoutException e) {
+            throw new IllegalStateException("Unexpected timeout exception!", e);
+        }
+    }
+
+    /**
+     * 选择解析命令输出时所用的字符集。
      * <p>
      * 优先使用用户指定的字符集，其次侦测操作系统声明的控制台字符集；若无法侦测则使用 {@link StandardCharsets#UTF_8}。
      *

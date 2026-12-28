@@ -1,10 +1,14 @@
 package net.bi4vmr.tool.java.common.base.system;
 
+import net.bi4vmr.tool.java.common.base.io.BaseIOUtil;
+import net.bi4vmr.tool.java.common.base.io.IOUtil;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.Charset;
 import java.util.List;
-import java.util.Objects;
 
 /**
- * 命令行执行结果。
+ * 命令执行结果。
  * <p>
  * 输出内容永不为空值，如果读取失败或命令执行中断，调用方法应当抛出异常而不是返回本类实例。
  *
@@ -19,31 +23,34 @@ public class CLIResult {
     private final int status;
 
     /**
-     * 标准输出文本。
-     * <p>
-     * 按行分隔。
+     * 标准输出。
      */
-    private final List<String> stdout;
+    private final byte[] stdout;
 
     /**
-     * 错误输出文本。
-     * <p>
-     * 按行分隔。
+     * 错误输出。
      */
-    private final List<String> stderr;
+    private final byte[] stderr;
+
+    /**
+     * 文本解析字符集。
+     */
+    private final Charset charset;
 
 
     /**
      * 构造方法。
      *
-     * @param status 状态码。
-     * @param stdout 标准输出。
-     * @param stderr 错误输出。
+     * @param status  状态码。
+     * @param stdout  标准输出数据。
+     * @param stderr  错误输出数据。
+     * @param charset 文本解析字符集。
      */
-    public CLIResult(int status, List<String> stdout, List<String> stderr) {
+    CLIResult(int status, byte[] stdout, byte[] stderr, Charset charset) {
         this.status = status;
-        this.stdout = stdout;
-        this.stderr = stderr;
+        this.stdout = stdout != null ? stdout : new byte[0];
+        this.stderr = stderr != null ? stderr : new byte[0];
+        this.charset = charset;
     }
 
 
@@ -83,68 +90,70 @@ public class CLIResult {
     }
 
     /**
-     * 获取标准输出文本。
+     * 获取标准输出数据。
      *
-     * @return 分行文本。
+     * @return 二进制数据。
      */
-    public List<String> getOutputLines() {
+    public byte[] getOutputData() {
         return stdout;
     }
 
     /**
      * 获取标准输出文本。
+     * <p>
+     * 可能带有换行符。
      *
-     * @return 文本，可能带有换行符。
+     * @return 文本。
      */
     public String getOutputText() {
-        return String.join("\n", stdout);
+        return new String(stdout, charset);
     }
 
     /**
-     * 获取错误输出文本。
+     * 获取标准输出分行文本。
      *
      * @return 分行文本。
      */
-    public List<String> getErrorLines() {
+    public List<String> getOutputLines() {
+        return BaseIOUtil.readAsLines(new ByteArrayInputStream(stdout), IOUtil.BUFFER_SIZE_1MB, charset);
+    }
+
+    /**
+     * 获取错误输出数据。
+     *
+     * @return 二进制数据。
+     */
+    public byte[] getErrorData() {
         return stderr;
     }
 
     /**
      * 获取错误输出文本。
+     * <p>
+     * 可能带有换行符。
      *
-     * @return 文本，可能带有换行符。
+     * @return 文本。
      */
     public String getErrorText() {
-        return String.join("\n", stderr);
+        return new String(stderr, charset);
     }
 
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) {
-            return true;
-        }
-
-        if (!(o instanceof CLIResult)) {
-            return false;
-        }
-
-        CLIResult that = (CLIResult) o;
-        return status == that.status &&
-                Objects.equals(stdout, that.stdout) &&
-                Objects.equals(stderr, that.stderr);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(status, stdout, stderr);
+    /**
+     * 获取错误输出分行文本。
+     *
+     * @return 分行文本。
+     */
+    public List<String> getErrorLines() {
+        return BaseIOUtil.readAsLines(new ByteArrayInputStream(stderr), IOUtil.BUFFER_SIZE_1MB, charset);
     }
 
     @Override
     public String toString() {
         return "CLIResult{" +
                 "status=" + status +
-                ", stdout=" + stdout +
-                ", stderr=" + stderr +
+                ", stdout=" + getOutputText() +
+                ", stderr=" + getErrorText() +
+                ", charset=" + charset +
                 '}';
     }
 }
