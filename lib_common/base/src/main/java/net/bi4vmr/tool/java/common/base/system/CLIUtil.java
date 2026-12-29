@@ -41,59 +41,63 @@ public class CLIUtil {
     /**
      * 执行命令。
      * <p>
+     * 创建子进程并执行命令，立刻返回 {@link Process} 实例，不会阻塞调用线程，调用者可根据需要读取或丢弃子进程的输出内容。
+     * <p>
      * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
      * 请使用 {@link #run(String, boolean)} 方法。
      *
-     * @param command       命令数组。
-     * @param redirectError 是否将错误输出重定向到标准输出。
+     * @param command               命令数组。
+     * @param redirectErrorToOutput 是否将错误输出重定向到标准输出。
      * @return 已启动的子进程。永不为空值，出错时将抛出异常。
      * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
-    public static Process run(String[] command, boolean redirectError) throws IOException {
+    public static Process run(String[] command, boolean redirectErrorToOutput) throws IOException {
         logger.debug("Run - Invoked. CMD:{}", Arrays.toString(command));
         return new ProcessBuilder(command)
-                .redirectErrorStream(redirectError)
+                .redirectErrorStream(redirectErrorToOutput)
                 .start();
     }
 
     /**
      * 执行命令。
      * <p>
-     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String[], boolean)}。
+     * 简化方法，不将错误输出重定向到标准输出，其他行为详见 {@link #run(String[], boolean)}。
      *
      * @param command 命令数组。
      * @return 已启动的子进程。永不为空值，出错时将抛出异常。
      * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String... command) throws IOException {
-        return run(command, true);
+        return run(command, false);
     }
 
     /**
      * 执行命令。
      * <p>
-     * 本方法将对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行。
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行。其他行为详见
+     * {@link #run(String[], boolean)}。
      *
-     * @param command       命令语句。
-     * @param redirectError 是否将错误输出重定向到标准输出。
+     * @param command               命令语句。
+     * @param redirectErrorToOutput 是否将错误输出重定向到标准输出。
      * @return 已启动的子进程。永不为空值，出错时将抛出异常。
      * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
-    public static Process run(String command, boolean redirectError) throws IOException {
-        return run(parseCommand(command), redirectError);
+    public static Process run(String command, boolean redirectErrorToOutput) throws IOException {
+        return run(parseCommand(command), redirectErrorToOutput);
     }
 
     /**
-     * 执行命令并返回进程实例。
+     * 执行命令。
      * <p>
-     * 简化方法，将错误输出合并到标准输出，其他行为详见 {@link #run(String, boolean)}。
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，不将
+     * 错误输出重定向到标准输出，其他行为详见 {@link #run(String[], boolean)}。
      *
      * @param command 命令语句。
      * @return 已启动的子进程。永不为空值，出错时将抛出异常。
      * @throws IOException 进程启动失败。例如：命令的可执行文件不存在。
      */
     public static Process run(String command) throws IOException {
-        return run(command, true);
+        return run(command, false);
     }
 
     /**
@@ -107,7 +111,7 @@ public class CLIUtil {
      * 请使用 {@link #runForResult(String, CLIConfig)} 方法。
      *
      * @param command 命令数组。
-     * @param config  执行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
+     * @param config  运行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
      * @return 命令执行结果。永不为空值，出错时将抛出异常。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws TimeoutException     已配置超时时间且命令执行超时。
@@ -188,6 +192,7 @@ public class CLIUtil {
         }
 
         int status;
+        boolean hasTimeout = false;
         try {
             // 启动输出读取线程
             if (outputReadThread != null) {
@@ -209,7 +214,9 @@ public class CLIUtil {
                 if (success) {
                     status = process.exitValue();
                 } else {
+                    // 该值无实际意义，不会和真实的状态码产生歧义，因为 `hasTimeout` 置位后将优先抛出异常。
                     status = -1;
+                    hasTimeout = true;
                 }
             }
         } finally {
@@ -220,14 +227,16 @@ public class CLIUtil {
 
         // 等待输出读取线程完成
         if (outputReadThread != null) {
+            process.getInputStream().close();
             outputReadThread.join();
         }
         if (errorReadThread != null) {
+            process.getErrorStream().close();
             errorReadThread.join();
         }
 
         // 检查是否超时
-        if (status == -1) {
+        if (hasTimeout) {
             throw new TimeoutException("Wait for process finish timeout!");
         }
 
@@ -253,11 +262,11 @@ public class CLIUtil {
     /**
      * 执行命令并获取结果。
      * <p>
-     * 先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他行为详见
-     * {@link #runForResult(String[], CLIConfig)}。
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他
+     * 行为详见 {@link #runForResult(String[], CLIConfig)}。
      *
      * @param command 命令语句。
-     * @param config  执行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
+     * @param config  运行配置。空值表示使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。）。
      * @return 命令执行结果。永不为空值，出错时将抛出异常。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws TimeoutException     已配置超时时间且命令执行超时。
@@ -271,7 +280,8 @@ public class CLIUtil {
     /**
      * 执行命令并获取结果。
      * <p>
-     * 简化方法，使用默认配置（完整读取标准与错误输出数据，且无限时等待进程结束。），其他行为详见 {@link #runForResult(String, CLIConfig)}。
+     * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，不将
+     * 错误输出重定向到标准输出，其他行为详见 {@link #runForResult(String[], CLIConfig)}。
      *
      * @param command 命令语句。
      * @return 命令执行结果。永不为空值，出错时将抛出异常。
@@ -294,39 +304,19 @@ public class CLIUtil {
      * @param command  命令数组。
      * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
      * @param timeUnit 等待时长单位。空值表示无限期等待。
-     * @return 状态码。特殊值 {@code -1} 表示目标进程未在预期时间内结束。
+     * @return 状态码。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws TimeoutException     已配置超时时间且命令执行超时。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
     public static int runForStatus(String[] command, long timeout, TimeUnit timeUnit)
-            throws IOException, InterruptedException {
-        CLIConfig config = new CLIConfig()
+            throws IOException, TimeoutException, InterruptedException {
+        CLIConfig config = new CLIConfig.Builder()
                 .setDropOutput(true)
                 .setDropError(true)
-                .setTimeout(timeout, timeUnit);
-        try {
-            return runForResult(command, config).getStatus();
-        } catch (TimeoutException e) {
-            return -1;
-        }
-    }
-
-    /**
-     * 执行命令并返回状态码。
-     * <p>
-     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
-     * {@link #runForStatus(String[], long, TimeUnit)}。
-     *
-     * @param command  命令语句。
-     * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
-     * @param timeUnit 等待时长单位。空值表示无限期等待。
-     * @return 状态码。特殊值 {@code -1} 表示目标进程未在预期时间内结束。
-     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
-     * @throws InterruptedException 等待目标进程完成时收到中断信号。
-     */
-    public static int runForStatus(String command, long timeout, TimeUnit timeUnit)
-            throws IOException, InterruptedException {
-        return runForStatus(parseCommand(command), timeout, timeUnit);
+                .setTimeout(timeout, timeUnit)
+                .build();
+        return runForResult(command, config).getStatus();
     }
 
     /**
@@ -344,17 +334,37 @@ public class CLIUtil {
      */
     public static int runForStatus(String... command)
             throws IOException, InterruptedException {
-        CLIConfig config = new CLIConfig()
+        CLIConfig config = new CLIConfig.Builder()
                 .setDropOutput(true)
-                .setDropError(true);
+                .setDropError(true)
+                .build();
         return runForResultNoTimeout(command, config).getStatus();
+    }
+
+    /**
+     * 执行命令并返回状态码。
+     * <p>
+     * 简化方法，先对完整的命令语句（例如： {@code "ipconfig /all"}）进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他
+     * 行为详见 {@link #runForStatus(String[], long, TimeUnit)}。
+     *
+     * @param command  命令语句。
+     * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
+     * @param timeUnit 等待时长单位。空值表示无限期等待。
+     * @return 状态码。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
+     * @throws TimeoutException     已配置超时时间且命令执行超时。
+     * @throws InterruptedException 等待目标进程完成时收到中断信号。
+     */
+    public static int runForStatus(String command, long timeout, TimeUnit timeUnit)
+            throws IOException, TimeoutException, InterruptedException {
+        return runForStatus(parseCommand(command), timeout, timeUnit);
     }
 
     /**
      * 执行命令并获取状态码。
      * <p>
      * 简化方法，先对完整的命令语句（例如：{@code "ipconfig /all"}）进行拆分，再传递给 {@link ProcessBuilder} 执行，其他行为详见
-     * {@link #run(String, boolean)}。
+     * {@link #runForStatus(String[], long, TimeUnit)}。
      *
      * @param command 命令语句。
      * @return 状态码。
@@ -404,19 +414,20 @@ public class CLIUtil {
      * <p>
      * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
-     * @param command       命令数组。
-     * @param redirectError 是否将错误输出重定向到标准输出。
-     * @param charset       字符集名称。空值表示自动侦测。
+     * @param command               命令数组。
+     * @param redirectErrorToOutput 是否将错误输出重定向到标准输出。
+     * @param charset               字符集名称。空值表示自动侦测。
      * @return 命令输出文本，按行分隔。永不为空值，出错时将抛出异常。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static List<String> runForLines(String[] command, boolean redirectError, String charset)
+    public static List<String> runForLines(String[] command, boolean redirectErrorToOutput, String charset)
             throws IOException, InterruptedException {
-        CLIConfig config = new CLIConfig()
-                .setRedirectErrorToOutput(redirectError)
-                .setDropError(!redirectError)
-                .setCharset(charset);
+        CLIConfig config = new CLIConfig.Builder()
+                .setRedirectErrorToOutput(redirectErrorToOutput)
+                .setDropError(!redirectErrorToOutput)
+                .setCharset(charset)
+                .build();
         return runForResultNoTimeout(command, config).getOutputLines();
     }
 
@@ -428,22 +439,22 @@ public class CLIUtil {
      * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，其他行为详见
      * {@link #runForLines(String[], boolean, String)}。
      *
-     * @param command       命令语句。
-     * @param redirectError 是否将错误输出重定向到标准输出。
-     * @param charset       字符集名称。空值表示自动侦测。
+     * @param command               命令语句。
+     * @param redirectErrorToOutput 是否将错误输出重定向到标准输出。
+     * @param charset               字符集名称。空值表示自动侦测。
      * @return 命令输出文本，按行分隔。永不为空值，出错时将抛出异常。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static List<String> runForLines(String command, boolean redirectError, String charset)
+    public static List<String> runForLines(String command, boolean redirectErrorToOutput, String charset)
             throws IOException, InterruptedException {
-        return runForLines(parseCommand(command), redirectError, charset);
+        return runForLines(parseCommand(command), redirectErrorToOutput, charset);
     }
 
     /**
      * 执行命令并获取文本输出。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回以行分隔的输出文本。
+     * 阻塞调用线程，直到目标进程完成，返回以行分隔的标准输出文本，丢弃错误输出。
      * <p>
      * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
      * {@link #runForLines(String[], boolean, String)}。
@@ -455,7 +466,7 @@ public class CLIUtil {
      */
     public static List<String> runForLines(String command)
             throws IOException, InterruptedException {
-        return runForLines(parseCommand(command), true, null);
+        return runForLines(parseCommand(command), false, null);
     }
 
     /**
@@ -468,26 +479,27 @@ public class CLIUtil {
      * <p>
      * 解析输出文本时，字符集的优先级为：参数指定 > JVM 编码 > 默认值 (UTF-8)。
      *
-     * @param command       命令数组。
-     * @param redirectError 是否将错误输出重定向到标准输出。
-     * @param charset       字符集名称。空值表示自动侦测。
+     * @param command               命令数组。
+     * @param redirectErrorToOutput 是否将错误输出重定向到标准输出。
+     * @param charset               字符集名称。空值表示自动侦测。
      * @return 命令输出文本。永不为空值，出错时将抛出异常。
      * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
-    public static String runForText(String[] command, boolean redirectError, String charset)
+    public static String runForText(String[] command, boolean redirectErrorToOutput, String charset)
             throws IOException, InterruptedException {
-        CLIConfig config = new CLIConfig()
-                .setRedirectErrorToOutput(redirectError)
-                .setDropError(!redirectError)
-                .setCharset(charset);
+        CLIConfig config = new CLIConfig.Builder()
+                .setRedirectErrorToOutput(redirectErrorToOutput)
+                .setDropError(!redirectErrorToOutput)
+                .setCharset(charset)
+                .build();
         return runForResultNoTimeout(command, config).getOutputText();
     }
 
     /**
      * 执行命令并获取文本输出。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回输出文本（可能带有换行符）。
+     * 阻塞调用线程，直到目标进程完成，丢弃错误输出，返回标准输出文本（可能带有换行符）。
      * <p>
      * 本方法只能处理拆分后的命令数组，例如：{@code "ipconfig", "/all"}，对于完整的命令语句（例如：{@code "ipconfig /all"}），
      * 请使用 {@link #runForText(String)} 方法。
@@ -499,7 +511,7 @@ public class CLIUtil {
      */
     public static String runForText(String... command)
             throws IOException, InterruptedException {
-        return runForText(command, true, null);
+        return runForText(command, false, null);
     }
 
     /**
@@ -519,17 +531,13 @@ public class CLIUtil {
      */
     public static String runForText(String command, boolean redirectError, String charset)
             throws IOException, InterruptedException {
-        CLIConfig config = new CLIConfig()
-                .setRedirectErrorToOutput(redirectError)
-                .setDropError(!redirectError)
-                .setCharset(charset);
-        return runForResultNoTimeout(parseCommand(command), config).getOutputText();
+        return runForText(parseCommand(command), redirectError, charset);
     }
 
     /**
      * 执行命令并获取文本输出。
      * <p>
-     * 阻塞调用线程，直到目标进程完成，将错误输出与标准输出合并，返回输出文本（可能带有换行符）。
+     * 阻塞调用线程，直到目标进程完成，丢弃错误输出，返回标准输出文本（可能带有换行符）。
      * <p>
      * 简化方法，先对完整的命令语句进行拆分与转义消解，再传递给 {@link ProcessBuilder} 执行，自动侦测字符集，其他行为详见
      * {@link #runForText(String, boolean, String)}。
@@ -541,7 +549,7 @@ public class CLIUtil {
      */
     public static String runForText(String command)
             throws IOException, InterruptedException {
-        return runForText(command, true, null);
+        return runForText(command, false, null);
     }
 
     /**
@@ -642,12 +650,18 @@ public class CLIUtil {
      */
     public static boolean hasExecutable(String name)
             throws IOException, InterruptedException {
+        if (TextUtil.isBlank(name)) return false;
+
         String detectProgram = SystemUtil.isWindows() ? "where" : "which";
         String[] cmds = {detectProgram, name};
 
         // 检测命令应当快速返回，若阻塞时间过长则认为目标程序不存在。
-        int status = CLIUtil.runForStatus(cmds, 3, TimeUnit.SECONDS);
-        return CLIUtil.isSuccess(status);
+        try {
+            int status = CLIUtil.runForStatus(cmds, 2, TimeUnit.SECONDS);
+            return CLIUtil.isSuccess(status);
+        } catch (TimeoutException e) {
+            return false;
+        }
     }
 
     /**
@@ -708,12 +722,12 @@ public class CLIUtil {
     /**
      * 执行命令并忽略超时异常。
      * <p>
-     * 仅应在未配置超时时间的方法中使用。
+     * 用于屏蔽超时异常，仅应在明确不限时等待的方法中使用。
      *
      * @param command 命令数组。
      * @param config  配置实例。
      * @return 命令执行结果。
-     * @throws IOException          进程启动失败或输出流读取失败。
+     * @throws IOException          进程启动失败。例如：命令的可执行文件不存在。
      * @throws InterruptedException 等待目标进程完成时收到中断信号。
      */
     private static CLIResult runForResultNoTimeout(String[] command, CLIConfig config)
@@ -728,7 +742,7 @@ public class CLIUtil {
     /**
      * 选择解析命令输出时所用的字符集。
      * <p>
-     * 优先使用用户指定的字符集，其次侦测操作系统声明的控制台字符集；若无法侦测则使用 {@link StandardCharsets#UTF_8}。
+     * 优先使用用户指定的字符集，其次侦测操作系统与 JVM 声明的控制台字符集；若无法侦测则使用 {@link StandardCharsets#UTF_8}。
      *
      * @param userset 用户指定的字符集，空值表示未指定。
      * @return 最终使用的字符集。

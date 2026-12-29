@@ -18,7 +18,7 @@ public class CLIConfig {
     /**
      * 标准输入重定向。
      * <p>
-     * 默认值为空，表示不配置重定向。
+     * 允许为空值，表示不配置重定向。
      * <p>
      * 本工具旨在执行命令并返回结果，通常不用于交互式 Shell 场景，因此默认将输入重定向到虚空文件，确保 `cat` 等命令立刻退出，防止缺少后续参
      * 数时导致无限等待。
@@ -45,6 +45,8 @@ public class CLIConfig {
      * 错误输出重定向。
      * <p>
      * 默认值为空，表示不配置重定向。
+     * <p>
+     * 当 {@code redirectErrorToOutput} 为 {@code true} 时，该属性将被忽略。
      * <p>
      * 当 {@code dropError} 为 {@code true} 时，该属性将被强制改写为虚空文件节点。
      */
@@ -94,6 +96,15 @@ public class CLIConfig {
     public CLIConfig() {
     }
 
+    /**
+     * 创建配置构建器。
+     *
+     * @return 配置构建器。
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
 
     /**
      * 获取标准输入重定向。
@@ -108,11 +119,9 @@ public class CLIConfig {
      * 设置标准输入重定向。
      *
      * @param file 目标文件，空值表示不配置重定向。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setRedirectInput(File file) {
+    public void setRedirectInput(File file) {
         this.redirectInput = file;
-        return this;
     }
 
     /**
@@ -128,11 +137,9 @@ public class CLIConfig {
      * 设置标准输出重定向。
      *
      * @param file 目标文件，空值表示不配置重定向。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setRedirectOutput(File file) {
+    public void setRedirectOutput(File file) {
         this.redirectOutput = file;
-        return this;
     }
 
     /**
@@ -148,11 +155,9 @@ public class CLIConfig {
      * 设置是否丢弃标准输出内容。
      *
      * @param drop 是否丢弃。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setDropOutput(boolean drop) {
+    public void setDropOutput(boolean drop) {
         this.dropOutput = drop;
-        return this;
     }
 
     /**
@@ -168,11 +173,9 @@ public class CLIConfig {
      * 设置标准错误输出重定向。
      *
      * @param file 目标文件，空值表示不配置重定向。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setRedirectError(File file) {
+    public void setRedirectError(File file) {
         this.redirectError = file;
-        return this;
     }
 
     /**
@@ -188,11 +191,9 @@ public class CLIConfig {
      * 设置是否丢弃标准错误输出内容。
      *
      * @param drop 是否丢弃。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setDropError(boolean drop) {
+    public void setDropError(boolean drop) {
         this.dropError = drop;
-        return this;
     }
 
     /**
@@ -208,11 +209,9 @@ public class CLIConfig {
      * 设置是否将错误输出重定向到标准输出。
      *
      * @param redirect 是否重定向。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setRedirectErrorToOutput(boolean redirect) {
+    public void setRedirectErrorToOutput(boolean redirect) {
         this.redirectErrorToOutput = redirect;
-        return this;
     }
 
     /**
@@ -228,11 +227,9 @@ public class CLIConfig {
      * 设置字符集名称。
      *
      * @param charset 字符集名称，空值表示自动侦测。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setCharset(String charset) {
+    public void setCharset(String charset) {
         this.charset = charset;
-        return this;
     }
 
     /**
@@ -258,12 +255,10 @@ public class CLIConfig {
      *
      * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
      * @param timeUnit 等待时长单位。空值表示无限期等待。
-     * @return 配置实例，可以链式调用继续增加其他配置。
      */
-    public CLIConfig setTimeout(long timeout, TimeUnit timeUnit) {
+    public void setTimeout(long timeout, TimeUnit timeUnit) {
         this.timeout = timeout;
         this.timeUnit = timeUnit;
-        return this;
     }
 
     @Override
@@ -279,5 +274,119 @@ public class CLIConfig {
                 ", timeout=" + timeout +
                 ", timeUnit=" + timeUnit +
                 '}';
+    }
+
+    /**
+     * 配置构建器。
+     * <p>
+     * 用于链式构建 {@link CLIConfig} 实例。
+     */
+    public static class Builder {
+
+        private final CLIConfig config = new CLIConfig();
+
+        /**
+         * 构造方法。
+         */
+        public Builder() {
+        }
+
+        /**
+         * 设置标准输入重定向。
+         *
+         * @param file 目标文件，空值表示不配置重定向。
+         * @return 构建器实例。
+         */
+        public Builder setRedirectInput(File file) {
+            config.setRedirectInput(file);
+            return this;
+        }
+
+        /**
+         * 设置标准输出重定向。
+         *
+         * @param file 目标文件，空值表示不配置重定向。
+         * @return 构建器实例。
+         */
+        public Builder setRedirectOutput(File file) {
+            config.setRedirectOutput(file);
+            return this;
+        }
+
+        /**
+         * 设置是否丢弃标准输出内容。
+         *
+         * @param drop 是否丢弃。
+         * @return 构建器实例。
+         */
+        public Builder setDropOutput(boolean drop) {
+            config.setDropOutput(drop);
+            return this;
+        }
+
+        /**
+         * 设置标准错误输出重定向。
+         *
+         * @param file 目标文件，空值表示不配置重定向。
+         * @return 构建器实例。
+         */
+        public Builder setRedirectError(File file) {
+            config.setRedirectError(file);
+            return this;
+        }
+
+        /**
+         * 设置是否丢弃标准错误输出内容。
+         *
+         * @param drop 是否丢弃。
+         * @return 构建器实例。
+         */
+        public Builder setDropError(boolean drop) {
+            config.setDropError(drop);
+            return this;
+        }
+
+        /**
+         * 设置是否将错误输出重定向到标准输出。
+         *
+         * @param redirect 是否重定向。
+         * @return 构建器实例。
+         */
+        public Builder setRedirectErrorToOutput(boolean redirect) {
+            config.setRedirectErrorToOutput(redirect);
+            return this;
+        }
+
+        /**
+         * 设置字符集名称。
+         *
+         * @param charset 字符集名称，空值表示自动侦测。
+         * @return 构建器实例。
+         */
+        public Builder setCharset(String charset) {
+            config.setCharset(charset);
+            return this;
+        }
+
+        /**
+         * 设置最大等待时长与单位。
+         *
+         * @param timeout  最大等待时长。{@code 0} 或负数表示无限期等待。
+         * @param timeUnit 等待时长单位。空值表示无限期等待。
+         * @return 构建器实例。
+         */
+        public Builder setTimeout(long timeout, TimeUnit timeUnit) {
+            config.setTimeout(timeout, timeUnit);
+            return this;
+        }
+
+        /**
+         * 构建配置实例。
+         *
+         * @return 配置实例。
+         */
+        public CLIConfig build() {
+            return config;
+        }
     }
 }
