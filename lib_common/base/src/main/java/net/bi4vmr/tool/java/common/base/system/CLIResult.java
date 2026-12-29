@@ -46,7 +46,7 @@ public class CLIResult {
      * @param stderr  错误输出数据。
      * @param charset 文本解析字符集。
      */
-    CLIResult(int status, byte[] stdout, byte[] stderr, Charset charset) {
+    public CLIResult(int status, byte[] stdout, byte[] stderr, Charset charset) {
         this.status = status;
         this.stdout = stdout != null ? stdout : new byte[0];
         this.stderr = stderr != null ? stderr : new byte[0];
