@@ -220,6 +220,7 @@ public class CLIUtil {
                 }
             }
         } finally {
+            // 限时等待但超时后，确保进程被终止。
             if (process.isAlive()) {
                 process.destroyForcibly();
             }
@@ -227,12 +228,10 @@ public class CLIUtil {
 
         // 等待输出读取线程完成
         if (outputReadThread != null) {
-            process.getInputStream().close();
-            outputReadThread.join();
+            outputReadThread.join(500L);
         }
         if (errorReadThread != null) {
-            process.getErrorStream().close();
-            errorReadThread.join();
+            errorReadThread.join(500L);
         }
 
         // 检查是否超时

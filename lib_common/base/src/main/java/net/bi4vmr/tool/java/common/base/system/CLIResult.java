@@ -90,6 +90,15 @@ public class CLIResult {
     }
 
     /**
+     * 获取字符集。
+     *
+     * @return 字符集。
+     */
+    public Charset getCharset() {
+        return charset;
+    }
+
+    /**
      * 获取标准输出数据。
      *
      * @return 二进制数据。
@@ -101,7 +110,7 @@ public class CLIResult {
     /**
      * 获取标准输出文本。
      * <p>
-     * 可能带有换行符。
+     * 使用 {@link CLIConfig} 中指定的字符集转换文本，可能带有换行符。
      *
      * @return 文本。
      */
@@ -110,11 +119,37 @@ public class CLIResult {
     }
 
     /**
+     * 获取标准输出文本。
+     * <p>
+     * 使用指定的字符集转换文本，可能带有换行符。
+     *
+     * @param charset 字符集。
+     * @return 文本。
+     */
+    public String getOutputText(Charset charset) {
+        return new String(stdout, charset);
+    }
+
+    /**
      * 获取标准输出分行文本。
+     * <p>
+     * 使用 {@link CLIConfig} 中指定的字符集转换文本。
      *
      * @return 分行文本。
      */
     public List<String> getOutputLines() {
+        return BaseIOUtil.readAsLines(new ByteArrayInputStream(stdout), IOUtil.BUFFER_SIZE_1MB, charset);
+    }
+
+    /**
+     * 获取标准输出分行文本。
+     * <p>
+     * 使用指定的字符集转换文本。
+     *
+     * @param charset 字符集。
+     * @return 分行文本。
+     */
+    public List<String> getOutputLines(Charset charset) {
         return BaseIOUtil.readAsLines(new ByteArrayInputStream(stdout), IOUtil.BUFFER_SIZE_1MB, charset);
     }
 
@@ -130,7 +165,7 @@ public class CLIResult {
     /**
      * 获取错误输出文本。
      * <p>
-     * 可能带有换行符。
+     * 使用 {@link CLIConfig} 中指定的字符集转换文本，可能带有换行符。
      *
      * @return 文本。
      */
@@ -139,12 +174,38 @@ public class CLIResult {
     }
 
     /**
+     * 获取错误输出文本。
+     * <p>
+     * 使用指定的字符集转换文本，可能带有换行符。
+     *
+     * @param charset 字符集。
+     * @return 文本。
+     */
+    public String getErrorText(Charset charset) {
+        return new String(stdout, charset);
+    }
+
+    /**
      * 获取错误输出分行文本。
+     * <p>
+     * 使用 {@link CLIConfig} 中指定的字符集转换文本。
      *
      * @return 分行文本。
      */
     public List<String> getErrorLines() {
         return BaseIOUtil.readAsLines(new ByteArrayInputStream(stderr), IOUtil.BUFFER_SIZE_1MB, charset);
+    }
+
+    /**
+     * 获取错误输出分行文本。
+     * <p>
+     * 使用指定的字符集转换文本。
+     *
+     * @param charset 字符集。
+     * @return 分行文本。
+     */
+    public List<String> getErrorLines(Charset charset) {
+        return BaseIOUtil.readAsLines(new ByteArrayInputStream(stdout), IOUtil.BUFFER_SIZE_1MB, charset);
     }
 
     @Override
